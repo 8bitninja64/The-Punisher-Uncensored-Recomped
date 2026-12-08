@@ -41,7 +41,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ctest --test-dir build/native -C RelWithDebInfo -j 1 --output-on-failure
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -m unittest tests.test_play_launcher tests.test_play_native_linux tests.test_launcher_parity tests.test_gp_backend_staging tests.test_manual_scan_shared
+          python -m unittest tests.test_play_launcher tests.test_play_native_linux tests.test_launcher_parity tests.test_gp_backend_staging tests.test_manual_scan_shared tests.test_recomplauncher
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Package
         run: python scripts/package_release.py

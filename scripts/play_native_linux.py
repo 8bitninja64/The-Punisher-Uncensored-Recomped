@@ -185,6 +185,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--check', action='store_true', help='Validate inputs/settings without creating saves or launching')
     parser.add_argument('--iso', type=Path, help='Your disc image, for the first start (the game module is built from it once)')
+    parser.add_argument('--prepare', action='store_true', help='Setup step for RecompLauncher: build the game from --iso without a window, print progress lines, then exit')
     parser.add_argument('--scale', type=int, choices=(1, 2, 3), default=1)
     parser.add_argument('--retail', action='store_true', help='Play the censored retail presentation (uncensored is the default)')
     parser.add_argument('--fresh', action='store_true', help='Start a new profile from an empty save directory')
@@ -218,6 +219,9 @@ def main():
     args = parser.parse_args()
     if not sys.platform.startswith('linux'):
         raise RuntimeError('This launcher is for the native Linux build; use scripts/play_native.py on Windows')
+    if args.prepare:
+        from first_start import prepare
+        return prepare(EXE.parent / 'punisher_game.so', args.iso)
     # First start (module builds): translate and compile the game module from the disc.
     early = EXE.with_name(EXE.name + '.build.json')
     if early.is_file() and json.loads(early.read_text()).get('game_module'):

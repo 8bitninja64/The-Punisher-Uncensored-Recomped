@@ -32,7 +32,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 from fetch_pinned import fetch, zig_executable  # noqa: E402
-from package_release import guard, copy_tree, sha  # noqa: E402
+from package_release import guard, copy_tree, sha, manifest  # noqa: E402
 
 DIST = ROOT / 'dist'
 NAME = 'Punisher'
@@ -138,6 +138,7 @@ def main():
         commit=commit, created=time.strftime('%Y-%m-%dT%H:%M:%S'), platform='linux-x64',
         runtime_sha256=exe_sha, glibc='.'.join(map(str, worst)), capstone='5.0.7', zig='0.17.0'), indent=1) + '\n')
     guard(stage)
+    manifest(stage)
     target = DIST / 'Punisher-linux-x64.tar.xz'
     subprocess.run(['tar', '-C', str(DIST), '-cJf', str(target), NAME], check=True,
                    env=dict(os.environ, XZ_OPT='-6 -T0'))

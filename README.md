@@ -1,5 +1,7 @@
 # The Punisher (2005) UNCENSORED: native PC port for Windows and Linux
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 The Xbox version of The Punisher, statically recompiled to run natively on Windows and Linux,
 **uncensored by default**. The retail game turns its most brutal interrogation kills black and
 white, cuts the camera away from the victim and strips out blood. This port restores all of it.
@@ -54,6 +56,12 @@ own disc image and takes about 10 minutes, once.
   SDL2, capstone and Zig.
 
 The game, its saves and the built module stay inside the unpacked folder.
+
+**RecompLauncher:** the release carries a `recomplauncher.json`, so
+[RecompLauncher](https://recomplauncher.com) can set the game up for you: pick your disc image,
+it is checked against the Redump USA dump, the game is built from it without a window, and Play
+starts it. Its settings page has Uncensored, aspect ratio, internal resolution and frame rate.
+See [docs/RECOMPLAUNCHER.md](docs/RECOMPLAUNCHER.md).
 
 Making the packages: on Windows, run `python scripts/package_release.py` after building
 the runtime. For Linux, build the runtime in an Ubuntu 22.04 container

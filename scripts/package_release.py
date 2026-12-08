@@ -51,7 +51,11 @@ setlocal
 set PYTHONHOME=
 set PYTHONPATH=
 "%~dp0python\python.exe" "%~dp0scripts\play_native.py" %*
-if errorlevel 1 pause
+set code=%errorlevel%
+rem Under RecompLauncher nothing may wait for a key (its setup step runs without a window),
+rem and the exit code must be Python's, so a failed setup step is seen as failed.
+if not "%code%"=="0" if not defined RECOMPLAUNCHER pause
+exit /b %code%
 '''
 
 
@@ -83,6 +87,17 @@ def guard(stage):
                 problems.append(str(rel) + ' (XBE header)')
     if problems:
         raise SystemExit('Refusing to package game-derived files:\n  ' + '\n  '.join(problems[:20]))
+
+
+def manifest(stage):
+    """recomplauncher.json (committed at the repo root, so git archive brings it) must sit at the
+    top of the package, next to the launcher it names (docs/RECOMPLAUNCHER.md)."""
+    path = stage / 'recomplauncher.json'
+    if not path.is_file():
+        raise SystemExit('recomplauncher.json missing from the package: commit it at the repo root')
+    programs = json.loads(path.read_text(encoding='utf-8'))['start']['program']
+    if not any((stage / p).is_file() for p in programs):
+        raise SystemExit(f'recomplauncher.json names none of the programs in the package: {programs}')
 
 
 def main():
@@ -152,6 +167,7 @@ def main():
         commit=commit, created=time.strftime('%Y-%m-%dT%H:%M:%S'), platform='windows-x64',
         runtime_sha256=receipt['sha256'], python='3.12.10', capstone='5.0.7', zig='0.17.0'), indent=1) + '\n')
     guard(stage)
+    manifest(stage)
     size = sum(p.stat().st_size for p in stage.rglob('*') if p.is_file())
     print(f'staged {stage} ({size / 2**20:.0f} MB); no game-derived files')
     if not a.no_zip:

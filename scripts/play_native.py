@@ -348,6 +348,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true', help='Validate inputs/settings without creating saves or launching')
     parser.add_argument('--iso', type=Path, help='Your disc image, for the first start (the game module is built from it once)')
+    parser.add_argument('--prepare', action='store_true', help='Setup step for RecompLauncher: build the game from --iso without a window, print progress lines, then exit')
     parser.add_argument('--scale', type=int, choices=(1, 2, 3), default=1)
     parser.add_argument('--retail', action='store_true', help='Play the censored retail presentation: black-and-white env kills and retail tables (uncensored is the default)')
     parser.add_argument('--fresh', action='store_true', help='Start a new profile from an empty save directory even when the developer checkpoint fixture exists')
@@ -388,6 +389,9 @@ def main():
     if os.name != 'nt':
         raise RuntimeError('This development launcher currently requires Windows')
     exe = ROOT / 'build/native/RelWithDebInfo/punisher_probe.exe'
+    if args.prepare:
+        from first_start import prepare
+        return prepare(exe.parent / 'punisher_game.dll', args.iso)
     # First start (module builds): translate and compile the game module from the disc.
     receipt_path = exe.with_suffix('.exe.build.json')
     if receipt_path.exists() and json.loads(receipt_path.read_text()).get('game_module'):
