@@ -13,7 +13,7 @@ DEVELOPERS.md. `git archive HEAD` puts it at the top of both release packages, n
 | Player's copy | Input `game`: an Xbox disc image (`.iso`, `.xiso`), checked for `default.xbe` on its XDVDFS. `dumps` holds the Redump USA disc ([41851](http://redump.org/disc/41851/): 7,825,162,240 bytes, CRC32 `c98cc0f4`), which matches the project's own ISO. |
 | Setup step | `Punisher.cmd` / `Punisher.sh` `--prepare --iso=<disc>`: `scripts/first_start.py` `prepare()`, the same build as the first start (`scripts/make_module.py`) without any window or prompt. Done marker: `private/prepare.done`. |
 | Play | `Punisher.cmd` (Windows) or `Punisher.sh` (Linux), no arguments: the module is already built. |
-| Settings | `private/play/settings.ini` (the F1 menu's file): `render_scale` 1-4 and `fps_cap` 60/120/0. On the command line: Uncensored off = `--retail`, 4:3 = `--aspect-4x3`. |
+| Settings | `private/play/settings.ini` (shared by the F1 menu and Options > Recomp Options): `uncensored` 1/0, `widescreen` 1/0, `render_scale` 1-4 and `fps_cap` 60/120/0. `--retail` and `--aspect-4x3` on the command line still win. |
 | Saves | `private/play/saves` and `private/play/settings.ini` |
 | Folders | Logs (`private/play/logs`), with Open Logs Folder; Clear Shader Cache empties `private/play/shader_cache`. |
 | System | Windows 10, Direct3D 11 feature level 11_0 (Shader Model 5); Linux glibc 2.35, Vulkan 1.3 (DXVK). |

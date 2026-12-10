@@ -81,6 +81,7 @@ HANDLE xbox_QueryContiguousAliases(void **physical,void **tiled,size_t *bytes);
 #include "renderer_shader.h"
 #include "frame_benchmark.h"
 #include "shader_cache.h"
+#include "texture_pack.h"
 #include "ps_spec.h"
 #include "resident_program.h"
 #include "resource_alias.h"
@@ -213,6 +214,10 @@ struct SampledTexture {
     ComPtr<ID3D11Texture2D> texture;ComPtr<ID3D11ShaderResourceView> view;
     std::vector<uint8_t> raw,palette;
     uint64_t validated_epoch=0;
+    // Shape of the D3D texture: the guest's, or a texture pack replacement's.
+    UINT width=0,height=0,faces=0,mips=0;DXGI_FORMAT format=DXGI_FORMAT_UNKNOWN;
+    // Changes less than half a second apart in a row: dynamic contents (movie frames).
+    std::chrono::steady_clock::time_point last_change{};UINT streak=0;
 };
 struct DrawState {
     Nv2aSurface surface{};Nv2aRenderState state{};Nv2aCombiner combiner{};
@@ -351,6 +356,8 @@ private:
     struct Program {ComPtr<ID3D11VertexShader> shader;ComPtr<ID3D11InputLayout> layout;bool attempted=false,indexed_program=false,raw_program=false;
         uint16_t input_mask=0xffff;UINT input_stride=256;std::array<uint8_t,16> attributes{};UINT attribute_count=16;};
     ShaderCache shader_cache;
+    // HD texture packs and texture dumps (src/renderer/texture_pack.h, docs/TEXTURE_PACKS.md).
+    struct TexturePack:texture_pack::Pack{TexturePack(){open_from_environment();}} texture_pack;
     PsSpecializer ps_spec;
     std::map<std::string,Program> programs;
     // PUNISHER_DECODE_FAST=1 (PUNISHER_DECODE_VERIFY=1 also checks): the
@@ -828,6 +835,8 @@ private:
             case 4:return t.border_color?D3D11_TEXTURE_ADDRESS_BORDER:D3D11_TEXTURE_ADDRESS_CLAMP;default:return D3D11_TEXTURE_ADDRESS_CLAMP;}};
         d.AddressU=address(t.addr_u);d.AddressV=address(t.addr_v);d.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP;
         d.MaxAnisotropy=1;d.ComparisonFunc=D3D11_COMPARISON_NEVER;unpack(t.border,d.BorderColor);
+        // All levels: guest textures have one, a texture pack's may have a chain.
+        d.MaxLOD=D3D11_FLOAT32_MAX;
         auto &state=samplers[key(d)];if(!state)checked(device->CreateSamplerState(&d,&state),"sampler state");
         lookup.sampler=state.Get();return lookup.sampler;
     }
@@ -856,7 +865,8 @@ private:
         Timer timing(counts.sample_ms,profile);
         if(!t.valid)return nullptr;
         auto rt=targets.find(t.offset);
-        if(rt!=targets.end()) {
+        const bool from_target=rt!=targets.end();
+        if(from_target) {
             flush();Target &source=rt->second;
             if(&source==&destination)stop("render-target feedback requires a snapshot path");
             bool compatible=(source.surface.bytes_per_pixel==2&&(t.color==5||t.color==0x11))||
@@ -902,25 +912,58 @@ private:
         if(changed) {
             ++counts.changes;
             flush();counts.uploads++;UINT faces=t.cube?6:1;
-            std::vector<uint32_t> decoded(size_t(t.width)*t.height*faces);
-            {Timer timing(counts.decode_ms,profile);
-            for(UINT face=0;face<faces;++face){Nv2aTexture one=t;one.offset+=UINT(stride*face);one.cube=0;
-                // On the render worker the executor runs ahead on its own thread: decode
-                // without its flush or state (framework patch decode-texture-detached).
-                if(!(decoding_on_worker()?nv2a_backend_decode_texture_detached:nv2a_backend_decode_texture)(&one,decoded.data()+size_t(face)*t.width*t.height))stop("unsupported texture decode");}}
+            // Texture pack: the hash of the guest data picks a replacement or names a dump.
+            uint64_t pack_hash=0;std::shared_ptr<const texture_pack::Image> replacement;
+            // Not for rendered images or contents that keep changing (movie frames).
+            bool dynamic=false;
+            if(texture_pack.active()) {
+                auto now=std::chrono::steady_clock::now();
+                cached.streak=now-cached.last_change<std::chrono::milliseconds(500)?cached.streak+1:0;
+                cached.last_change=now;dynamic=cached.streak>=3;
+            }
+            if(texture_pack.active()&&!t.cube&&!from_target&&!dynamic) {
+                pack_hash=texture_pack::texture_hash(guest(t.offset),size,palette?guest(t.palette):nullptr,palette?1024:0,t.width,t.height,t.color);
+                replacement=texture_pack.find(pack_hash);
+                if(replacement&&(replacement->width*t.height!=replacement->height*t.width)) {
+                    static bool warned;if(!warned){warned=true;std::fprintf(stderr,"[TEXTURE PACK] %s is not %ux%u's shape; not used\n",texture_pack::hex(pack_hash).c_str(),t.width,t.height);}
+                    replacement=nullptr;
+                }
+            }
+            std::vector<uint32_t> decoded;
+            if(!replacement||texture_pack.dumping()) {
+                decoded.resize(size_t(t.width)*t.height*faces);
+                Timer timing(counts.decode_ms,profile);
+                for(UINT face=0;face<faces;++face){Nv2aTexture one=t;one.offset+=UINT(stride*face);one.cube=0;
+                    // On the render worker the executor runs ahead on its own thread: decode
+                    // without its flush or state (framework patch decode-texture-detached).
+                    if(!(decoding_on_worker()?nv2a_backend_decode_texture_detached:nv2a_backend_decode_texture)(&one,decoded.data()+size_t(face)*t.width*t.height))stop("unsupported texture decode");}
+                if(pack_hash)texture_pack.dump(pack_hash,decoded.data(),t.width,t.height);
+            }
             Timer upload_timing(counts.upload_ms,profile);
+            const UINT want_w=replacement?replacement->width:t.width,want_h=replacement?replacement->height:t.height;
+            const UINT want_mips=replacement?UINT(replacement->mips.size()):1;
+            const DXGI_FORMAT want_format=replacement?DXGI_FORMAT(replacement->format):DXGI_FORMAT_B8G8R8A8_UNORM;
+            if(cached.texture&&(cached.width!=want_w||cached.height!=want_h||cached.faces!=faces||cached.mips!=want_mips||cached.format!=want_format)) {
+                cached.view.Reset();cached.texture.Reset();
+            }
             if(!cached.texture) {
-                D3D11_TEXTURE2D_DESC d{};d.Width=t.width;d.Height=t.height;d.MipLevels=1;d.ArraySize=faces;
-                d.Format=DXGI_FORMAT_B8G8R8A8_UNORM;d.SampleDesc.Count=1;d.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+                D3D11_TEXTURE2D_DESC d{};d.Width=want_w;d.Height=want_h;d.MipLevels=want_mips;d.ArraySize=faces;
+                d.Format=want_format;d.SampleDesc.Count=1;d.BindFlags=D3D11_BIND_SHADER_RESOURCE;
                 checked(device->CreateTexture2D(&d,nullptr,&cached.texture),"sample texture");
                 D3D11_SHADER_RESOURCE_VIEW_DESC v{};v.Format=d.Format;v.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
-                v.Texture2DArray.MipLevels=1;v.Texture2DArray.ArraySize=faces;
+                v.Texture2DArray.MipLevels=want_mips;v.Texture2DArray.ArraySize=faces;
                 checked(device->CreateShaderResourceView(cached.texture.Get(),&v,&cached.view),"sample view");
+                cached.width=want_w;cached.height=want_h;cached.faces=faces;cached.mips=want_mips;cached.format=want_format;
             }
             ++submitted_work;
-            submit([this,decoded=std::move(decoded),texture=cached.texture,faces,w=t.width,h=t.height]{
-                for(UINT face=0;face<faces;++face)context->UpdateSubresource(texture.Get(),face,nullptr,
-                    decoded.data()+size_t(face)*w*h,w*4,0);});
+            if(replacement)
+                submit([this,replacement,texture=cached.texture]{
+                    for(UINT m=0;m<UINT(replacement->mips.size());++m)context->UpdateSubresource(texture.Get(),m,nullptr,
+                        replacement->mips[m].data(),replacement->row_pitch[m],0);});
+            else
+                submit([this,decoded=std::move(decoded),texture=cached.texture,faces,w=t.width,h=t.height]{
+                    for(UINT face=0;face<faces;++face)context->UpdateSubresource(texture.Get(),face,nullptr,
+                        decoded.data()+size_t(face)*w*h,w*4,0);});
             Timer snapshot_timing(counts.snapshot_ms,profile);
             cached.raw.assign(guest(t.offset),guest(t.offset)+size);
             if(palette)cached.palette.assign(guest(t.palette),guest(t.palette)+1024);

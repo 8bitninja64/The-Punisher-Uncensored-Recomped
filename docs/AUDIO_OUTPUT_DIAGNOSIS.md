@@ -132,3 +132,19 @@ Current tested diagnostic exe before PCM observers:
 `c7c61a8e325b3c6c33d786b0561696481126b2648ca56f5e148a25dade2c3886`.
 Three GP runtime/mapping tests pass, and 12 read-only debugger tests pass.
 The preceding complete native regression was 69/69; no new FPS/playthrough.
+
+## Mono menus and gameplay (2026-12-10, GitHub issue #4)
+
+Captures (RECOMP_AUDIO_WAV) showed stereo intro movies, then L == R bit-identical from the
+menus on. Every 3D voice uses HRTF. Framework patch hrtf-stereo fixes three defects
+inherited from xemu's VP:
+- the game writes symmetric HRTF entries at start, then rewrites them about 13,000 times,
+  mostly asymmetric with ITD +/-5. A voice took its entry only at setup. Entries now carry
+  a generation; a voice re-applies its entry when the handle or generation changes;
+- hrtf_filter_set_target_params stopped at the first unity/zero coefficient (`break`),
+  dropping the right ear (now `continue`);
+- the game routes the HRTF submixes to 6, 8, 7, 9 (XTLK front-left, back-left,
+  front-right, back-right): slots 0-1 are the left ear, 2-3 the right. The VP fed slots
+  L,R,L,R, mixing both ears into every speaker.
+Result (audio_stereo_14): intro unchanged, centred menu music L == R (expected), gameplay
+L/R correlation 0.49-0.94, 0 faults. The apu_vp test now uses DirectSound's routing.

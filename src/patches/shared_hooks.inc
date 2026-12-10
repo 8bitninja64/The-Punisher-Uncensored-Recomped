@@ -238,3 +238,6 @@ void sub_00194970_enter(void)
     else remove(unlock_all_trigger);
     fprintf(stderr, "[TEST UNLOCK ALL] ran the game's unlock_all handler (levels=%u)\n", MEM32(0x00448FB8u));
 }
+
+/* Options > Recomp Options: the recomp settings in the game's own menu. */
+#include "recomp_options.inc"

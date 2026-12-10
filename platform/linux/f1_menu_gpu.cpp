@@ -50,6 +50,7 @@ int gpu_draw(void *render_target, uint32_t w, uint32_t h)
     f1_menu_ui_tick(now);
     if (!s_ready)
         return 0;
+    f1_menu_ui_service(f1_linux_platform());
     f1_linux_pad_tick(now);
     if (!f1_menu_ui_wants_frame(now))
         return 0;

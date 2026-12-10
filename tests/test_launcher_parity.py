@@ -38,20 +38,24 @@ class LauncherParity(unittest.TestCase):
             self.skipTest('Windows launcher --check unavailable: ' + check.stderr.strip()[-200:])
         windows = json.loads(check.stdout)['settings']
         import play_native_linux as lin
-        from play_native import saved_fps_cap, uncensor_environment
+        from play_native import saved_aspect, saved_fps_cap, saved_render_scale, saved_switch, uncensor_environment
+        profile = ROOT / 'private/play/raw_candidate_1097'
+        if not (profile / 'saves').is_dir():
+            profile = ROOT / 'private/play'
+        ini = profile / 'settings.ini'   # both launchers read the saved Recomp Options / F1 choices
         flags = argparse.Namespace(**{name: False for name in (
             'software', 'gl', 'scalar_registers', 'cpu_fixed', 'clear_fixed_indices', 'unbatched_programs',
             'no_raw_program', 'sync_semaphore', 'sync_fence', 'single_submit', 'cpu_fog', 'no_upload_ring',
             'eager_swizzled_readback', 'general_pixel_shader', 'no_render_worker', 'no_vertex_cache', 'word_dispatch', 'no_shader_cache', 'decode_level1',
-            'aspect_4x3', 'guest_vsync', 'guest_vsync_off', 'no_runpb_guard', 'no_draw_merge',
-            'decode_reference', 'serial_pfb', 'gdi_present', 'cpu_present')}, render_scale=None,
-            fps_cap=saved_fps_cap(ROOT / 'private/play/settings.ini'))   # both read the F1 menu's choice
+            'guest_vsync', 'guest_vsync_off', 'no_runpb_guard', 'no_draw_merge',
+            'decode_reference', 'serial_pfb', 'gdi_present', 'cpu_present')}, render_scale=saved_render_scale(ini),
+            aspect_4x3=False, aspect=saved_aspect(ini) or '16:9', fps_cap=saved_fps_cap(ini))
         saved, lin.DXVK_D3D11 = lin.DXVK_D3D11, Path(__file__)  # as on a Linux build with DXVK
         try:
             linux = lin.play_environment({}, ROOT / 'private/play/saves', 1, False)
             linux.update(lin.renderer_defaults(flags, ROOT / 'private/play'))
             linux.update(lin.game_defaults(flags))
-            linux.update(uncensor_environment(False))
+            linux.update(uncensor_environment(saved_switch(ini, 'uncensored') is False))
         finally:
             lin.DXVK_D3D11 = saved
         keys = (set(windows) | set(linux)) - PLATFORM_ONLY

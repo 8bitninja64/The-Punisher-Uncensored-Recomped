@@ -43,8 +43,9 @@ class Manifest(unittest.TestCase):
                 self.assertIn(f"'{flag}'", text, f'{flag} in {launcher}')
 
     def test_settings_keys_are_the_f1_menu_keys(self):
-        menu = (ROOT / 'src/ui/f1_menu_ui.cpp').read_text(encoding='utf-8')
-        for key in ('render_scale', 'fps_cap'):
+        # The keys the settings shared by the F1 menu and Options > Recomp Options write.
+        menu = (ROOT / 'src/ui/recomp_settings.c').read_text(encoding='utf-8')
+        for key in ('render_scale', 'fps_cap', 'uncensored', 'widescreen'):
             self.assertIn(f'{key}=%d', menu)
 
 

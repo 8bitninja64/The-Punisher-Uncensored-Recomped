@@ -14,12 +14,12 @@ extern "C" {
 #include "../patches/cheats/cheats.h"
 #include "../patches/widescreen/widescreen.h"
 #include "../patches/frame_cap.h"
+#include "recomp_settings.h"
 }
 
 namespace {
 
 volatile int s_open;
-bool s_uncensored = true;
 uint64_t s_start_ms;
 uint64_t s_fps_t0, s_last_ms;
 unsigned s_fps_frames;
@@ -47,19 +47,9 @@ uint16_t s_pad_held, s_pad_pressed, s_pad_fed;
 bool s_combo_latched;   // the combo that opened/closed the menu is still held
 bool s_quit_popup;
 
-// Render scale chosen in the menu, applied by the launcher at the next start
-// (PUNISHER_SETTINGS names the file; scripts/play_native.py reads it).
-int s_scale_now = 1, s_scale_saved = 0;
-// Frame-rate limit now in force (0 uncapped), from PUNISHER_FRAME_CAP at start.
-int s_fps_cap = 0;
-
-void apply_uncensored(bool on)
-{
-    punisher_env_kill_color_set(on ? 1 : 0);
-    punisher_asset_overlay_set_active(on ? 1 : 0);
-    fprintf(stderr, "[UNCENSOR] F1 menu: uncensored %s\n", on ? "on" : "off");
-    fflush(stderr);
-}
+// Every setting's value lives in recomp_settings.c (shared with Options >
+// Recomp Options inside the game); this menu only shows and changes it.
+const char *const kWho = "F1 menu";
 
 void set_open(bool open)
 {
@@ -74,76 +64,6 @@ void set_open(bool open)
             ImGui::GetCurrentContext()->NavDisableHighlight = false;
     }
     fprintf(stderr, "[F1 MENU] %s\n", open ? "opened" : "closed");
-    fflush(stderr);
-}
-
-// settings.ini in the play profile (PUNISHER_SETTINGS): render_scale=N and
-// fps_cap=N; the launchers read it at start. A missing key is -1.
-struct Settings { int scale = -1, fps = -1; };
-
-Settings read_settings()
-{
-    Settings s;
-    const char *path = getenv("PUNISHER_SETTINGS");
-    FILE *f = path && *path ? fopen(path, "r") : nullptr;
-    if (!f)
-        return s;
-    char line[128];
-    int v;
-    while (fgets(line, sizeof line, f)) {
-        if (sscanf(line, "render_scale=%d", &v) == 1 && v >= 1 && v <= 4)
-            s.scale = v;
-        else if (sscanf(line, "fps_cap=%d", &v) == 1 && v >= 0 && v <= 1000)
-            s.fps = v;
-    }
-    fclose(f);
-    return s;
-}
-
-bool write_settings(const Settings &s)
-{
-    const char *path = getenv("PUNISHER_SETTINGS");
-    if (!path || !*path)
-        return false;
-    FILE *f = fopen(path, "w");
-    if (!f)
-        return false;
-    fputs("# Written by the F1 menu; read by scripts/play_native.py at start.\n", f);
-    if (s.scale > 0)
-        fprintf(f, "render_scale=%d\n", s.scale);
-    if (s.fps >= 0)
-        fprintf(f, "fps_cap=%d\n", s.fps);
-    return fclose(f) == 0;
-}
-
-int read_saved_scale()
-{
-    const int scale = read_settings().scale;
-    return scale > 0 ? scale : 0;
-}
-
-bool save_scale(int scale)
-{
-    Settings s = read_settings();
-    s.scale = scale;
-    const bool ok = write_settings(s);
-    fprintf(stderr, "[F1 MENU] render scale %dx saved for the next start\n", scale);
-    fflush(stderr);
-    return ok;
-}
-
-// Frame-rate limit: applied live on the game thread and saved for next time.
-void set_fps_cap(int fps)
-{
-    punisher_frame_cap_set(fps);
-    s_fps_cap = fps;
-    Settings s = read_settings();
-    s.fps = fps;
-    write_settings(s);
-    if (fps)
-        fprintf(stderr, "[F1 MENU] frame rate %d fps\n", fps);
-    else
-        fprintf(stderr, "[F1 MENU] frame rate uncapped\n");
     fflush(stderr);
 }
 
@@ -303,8 +223,8 @@ void hint(const char *button, ImVec4 color, const char *action)
 void draw_game()
 {
     focus_first_option();
-    bool on = s_uncensored;
-    if (ImGui::Checkbox("Uncensored  (U)", &on) && on != s_uncensored)
+    bool on = f1_menu_ui_uncensored();
+    if (ImGui::Checkbox("Uncensored  (U)", &on) && on != f1_menu_ui_uncensored())
         f1_menu_ui_toggle_uncensored();
     ImGui::TextWrapped("Full-colour kills at once; restored blood from the next level load.");
     if (!punisher_asset_overlay_installed())
@@ -314,10 +234,17 @@ void draw_game()
 void draw_display(uint32_t w, uint32_t h, const F1MenuPlatform &platform)
 {
     focus_first_option();
-    // The game's own anamorphic widescreen projection, shown at 16:9.
-    bool wide = punisher_widescreen_get() != 0;
-    if (ImGui::Checkbox("Widescreen 16:9  (W)", &wide) && wide != (punisher_widescreen_get() != 0))
-        f1_menu_ui_toggle_widescreen();
+    // The game's own anamorphic projection, widened for the chosen shape and
+    // shown at it (16:9 is the game's own widescreen value).
+    static const char *const aspects[] = {"4:3  (original)", "16:9  (the game's own widescreen)",
+                                          "21:9  (ultrawide)", "32:9  (super ultrawide)"};
+    ImGui::TextUnformatted("Aspect ratio  (W cycles)");
+    const int aspect = punisher_widescreen_get();
+    for (int i = 0; i < 4; ++i)
+        if (ImGui::RadioButton(aspects[i], aspect == i) && aspect != i)
+            recomp_setting_set(RECOMP_SET_WIDESCREEN, i, kWho);
+    if (aspect >= 2)
+        note("Ultrawide: the HUD and menus are stretched; Render Scale 3x or 4x keeps the picture sharp.");
     if (platform.toggle_fullscreen && ImGui::Button("Toggle fullscreen  (F11)"))
         platform.toggle_fullscreen();
     ImGui::TextDisabled("Window %u x %u", w, h);
@@ -328,11 +255,12 @@ void draw_frame_rate()
     static const int caps[] = {60, 120, 0};
     static const char *const labels[] = {"60 fps  (locked, recommended)", "120 fps", "Uncapped"};
     ImGui::TextUnformatted("Frame rate");
+    const int cap = recomp_settings_fps_cap();
     for (int i = 0; i < 3; ++i)
-        if (ImGui::RadioButton(labels[i], s_fps_cap == caps[i]) && s_fps_cap != caps[i])
-            set_fps_cap(caps[i]);
-    if (s_fps_cap != 0 && s_fps_cap != 60 && s_fps_cap != 120)
-        ImGui::TextDisabled("Started with a %d fps limit.", s_fps_cap);
+        if (ImGui::RadioButton(labels[i], cap == caps[i]) && cap != caps[i])
+            recomp_settings_set_fps_cap(caps[i], kWho);
+    if (cap != 0 && cap != 60 && cap != 120)
+        ImGui::TextDisabled("Started with a %d fps limit.", cap);
     note("Changes now. The game's steps never go below 1/120 s, so above 120 fps it runs fast; "
          "a refresh rate that is a multiple of the limit (60/120/240 Hz) or G-Sync/FreeSync looks smoothest.");
 }
@@ -352,19 +280,19 @@ void draw_graphics(const F1MenuPlatform &platform)
     static const char *const labels[] = {"1x  (640 x 480, original)", "2x  (1280 x 960)", "3x  (1920 x 1440)",
                                          "4x  (2560 x 1920)"};
     const bool can_save = getenv("PUNISHER_SETTINGS") && *getenv("PUNISHER_SETTINGS");
-    int choice = (s_scale_saved ? s_scale_saved : s_scale_now) - 1;
+    const int choice = recomp_setting_get(RECOMP_SET_RENDER_SCALE), now = recomp_settings_scale_now();
     ImGui::TextUnformatted("Internal resolution");
     if (!can_save)
         ImGui::BeginDisabled();
     for (int i = 0; i < 4; ++i)
-        if (ImGui::RadioButton(labels[i], choice == i) && choice != i && save_scale(i + 1))
-            s_scale_saved = i + 1;
+        if (ImGui::RadioButton(labels[i], choice == i) && choice != i)
+            recomp_setting_set(RECOMP_SET_RENDER_SCALE, i, kWho);
     if (!can_save)
         ImGui::EndDisabled();
     ImGui::Spacing();
-    ImGui::TextWrapped("Running at %dx now.", s_scale_now);
-    if (s_scale_saved && s_scale_saved != s_scale_now)
-        ImGui::TextColored(kBone, "%dx applies the next time the game starts.", s_scale_saved);
+    ImGui::TextWrapped("Running at %dx now.", now);
+    if (recomp_setting_needs_restart(RECOMP_SET_RENDER_SCALE))
+        ImGui::TextColored(kBone, "%dx applies the next time the game starts.", choice + 1);
     if (!can_save)
         note("Start with scripts/play_native.py to change it here (or use --render-scale).");
     note("Higher scales sharpen edges and render-to-texture effects; the HUD and game logic are unchanged.");
@@ -377,22 +305,16 @@ void draw_cheats()
     static const char *const labels[PUNISHER_CHEAT_COUNT] = {
         "Invulnerable", "Infinite Slaughter Mode", "Unlimited environment kills", "Unlimited ammo"};
     for (int i = 0; i < PUNISHER_CHEAT_COUNT; ++i) {
-        bool cheat = punisher_cheat_get(i) != 0;
-        if (ImGui::Checkbox(labels[i], &cheat)) {
-            punisher_cheat_set(i, cheat ? 1 : 0);
-            fprintf(stderr, "[CHEATS] F1 menu: %s %s\n", punisher_cheat_name(i), cheat ? "on" : "off");
-            fflush(stderr);
-        }
+        bool cheat = recomp_setting_get(RECOMP_SET_CHEAT_INVULNERABLE + i) != 0;
+        if (ImGui::Checkbox(labels[i], &cheat))
+            recomp_setting_set(RECOMP_SET_CHEAT_INVULNERABLE + i, cheat ? 1 : 0, kWho);
     }
     note("The developers' own switches; off at every start.");
     ImGui::Spacing();
     // One-shot: the game's own unlock_all developer command, run on the game thread.
-    const int unlock = punisher_unlock_all_state();
-    if (unlock == 0 && ImGui::Button("Unlock all missions")) {
-        punisher_unlock_all_request();
-        fprintf(stderr, "[CHEATS] F1 menu: unlock all missions requested\n");
-        fflush(stderr);
-    }
+    const int unlock = recomp_settings_unlock_all_state();
+    if (unlock == 0 && ImGui::Button("Unlock all missions"))
+        recomp_settings_unlock_all(kWho);
     if (unlock == 1) note("Unlocking... (needs a loaded profile)");
     if (unlock == 2) ImGui::TextWrapped("All missions unlocked: reopen War Zone.");
     note("Unlocking changes the loaded profile; if the game saves it, the unlocks are saved too.");
@@ -467,7 +389,7 @@ void draw_menu(uint32_t w, uint32_t h, const F1MenuPlatform &platform)
     ImGui::PopFont();
     ImGui::SameLine();
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + ImGui::GetTextLineHeight() * 0.35f);
-    ImGui::TextDisabled("SETTINGS  -  %s", s_uncensored ? "uncensored" : "retail");
+    ImGui::TextDisabled("SETTINGS  -  %s", f1_menu_ui_uncensored() ? "uncensored" : "retail");
     ImGui::Spacing();
 
     // Footer: one row, or two when the hints and buttons do not fit side by side.
@@ -566,13 +488,7 @@ void f1_menu_ui_setup(void)
     load_fonts();
     apply_style();
     // The toggle starts from what the game is actually doing.
-    s_uncensored = punisher_env_kill_color_available() ? punisher_env_kill_color_live() != 0
-                                                       : punisher_asset_overlay_installed() != 0;
-    const char *scale = getenv("PUNISHER_RENDER_SCALE");
-    s_scale_now = scale && atoi(scale) >= 1 && atoi(scale) <= 4 ? atoi(scale) : 1;
-    s_scale_saved = read_saved_scale();
-    const char *cap = getenv("PUNISHER_FRAME_CAP");
-    s_fps_cap = cap && atoi(cap) >= 10 && atoi(cap) <= 1000 ? atoi(cap) : 0;
+    recomp_setting_get(RECOMP_SET_UNCENSORED);
 }
 
 void f1_menu_ui_tick(uint64_t now)
@@ -626,25 +542,24 @@ bool f1_menu_ui_wants_frame(uint64_t now)
 bool f1_menu_ui_is_open(void) { return s_open != 0; }
 void f1_menu_ui_toggle_open(void) { set_open(!s_open); }
 void f1_menu_ui_close(void) { set_open(false); }
-bool f1_menu_ui_uncensored(void) { return s_uncensored; }
+bool f1_menu_ui_uncensored(void) { return recomp_setting_get(RECOMP_SET_UNCENSORED) != 0; }
+
+void f1_menu_ui_service(const F1MenuPlatform &platform)
+{
+    if (recomp_settings_take_fullscreen_request() && platform.toggle_fullscreen)
+        platform.toggle_fullscreen();
+    recomp_settings_note_fullscreen(platform.is_fullscreen && platform.is_fullscreen(),
+                                    platform.toggle_fullscreen != nullptr && platform.is_fullscreen != nullptr);
+}
 
 void f1_menu_ui_toggle_widescreen(void)
 {
-    const bool wide = punisher_widescreen_get() == 0;
-    punisher_widescreen_set(wide ? 1 : 0);
-#ifdef _WIN32
-    _putenv_s("RECOMP_DISPLAY_ASPECT", wide ? "16:9" : "");
-#else
-    if (wide) setenv("RECOMP_DISPLAY_ASPECT", "16:9", 1); else unsetenv("RECOMP_DISPLAY_ASPECT");
-#endif
-    fprintf(stderr, "[WIDESCREEN] F1 menu: widescreen %s\n", wide ? "on" : "off");
-    fflush(stderr);
+    recomp_setting_step(RECOMP_SET_WIDESCREEN, +1, kWho);
 }
 
 void f1_menu_ui_toggle_uncensored(void)
 {
-    s_uncensored = !s_uncensored;
-    apply_uncensored(s_uncensored);
+    recomp_setting_set(RECOMP_SET_UNCENSORED, !f1_menu_ui_uncensored(), kWho);
 }
 
 void f1_menu_ui_draw(uint32_t w, uint32_t h, const F1MenuPlatform &platform)
@@ -659,7 +574,7 @@ void f1_menu_ui_draw(uint32_t w, uint32_t h, const F1MenuPlatform &platform)
         ImGui::SetNextWindowBgAlpha(0.55f);
         ImGui::Begin("##hint", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
                      ImGuiWindowFlags_NoNav | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
-        ImGui::Text("F1 or Back+Start: menu   (Uncensored %s)", s_uncensored ? "on" : "off");
+        ImGui::Text("F1 or Back+Start: menu   (Uncensored %s)", f1_menu_ui_uncensored() ? "on" : "off");
         ImGui::End();
         return;
     }

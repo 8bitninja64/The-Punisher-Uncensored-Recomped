@@ -116,6 +116,11 @@ static DWORD WINAPI run(void *unused)
     ULONGLONG next_scan = 0;
     if (!load_sdl()) { SetEvent(ready_event); return 0; }
     p_SDL_SetHint("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS","1");
+    /* This thread never pumps window messages (no SDL video). Without its own
+     * joystick thread SDL only learns about raw-input pads (Xbox One/Series,
+     * DS4Windows/Steam virtual pads) and hot-plugged XInput/DirectInput pads
+     * from messages to a hidden window, so they never appeared (issue #4). */
+    p_SDL_SetHint("SDL_JOYSTICK_THREAD","1");
     if (p_SDL_InitSubSystem(0x2000) < 0) {
         fprintf(stderr,"[CONTROLLER] SDL initialization failed: %s\n",p_SDL_GetError());
         FreeLibrary(library); library=NULL; SetEvent(ready_event); return 0;
@@ -136,6 +141,7 @@ static DWORD WINAPI run(void *unused)
     InterlockedExchange(&available,1);
     SetEvent(ready_event);
     while (WaitForSingleObject(stop_event,0)==WAIT_TIMEOUT) {
+        for (MSG msg; PeekMessageW(&msg,NULL,0,0,PM_REMOVE);) { TranslateMessage(&msg); DispatchMessageW(&msg); }
         p_SDL_PumpEvents(); p_SDL_GameControllerUpdate();
         for (int port=0;port<4;port++) if (pads[port] && !p_SDL_GameControllerGetAttached(pads[port])) {
             p_SDL_GameControllerClose(pads[port]); pads[port]=NULL; ids[port]=-1;

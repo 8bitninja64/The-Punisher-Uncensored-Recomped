@@ -208,6 +208,55 @@ def saved_render_scale(path):
     return 1
 
 
+def saved_switch(path, key):
+    """uncensored=0|1 / widescreen=0|1 from the settings file (Recomp Options or the F1
+    menu); None when absent or invalid, so the launcher's own default applies."""
+    try:
+        for line in Path(path).read_text(encoding='utf-8', errors='replace').splitlines():
+            name, _, value = line.partition('=')
+            if name.strip() == key and value.strip() in ('0', '1'):
+                return value.strip() == '1'
+    except OSError:
+        pass
+    return None
+
+
+ASPECTS = ('4:3', '16:9', '21:9', '32:9')   # settings.ini widescreen=0..3
+
+
+def saved_aspect(path):
+    """The aspect ratio saved by Recomp Options / the F1 menu (widescreen=0..3);
+    None when absent or invalid, so the launcher's default (16:9) applies."""
+    try:
+        for line in Path(path).read_text(encoding='utf-8', errors='replace').splitlines():
+            name, _, value = line.partition('=')
+            if name.strip() == 'widescreen' and value.strip() in ('0', '1', '2', '3'):
+                return ASPECTS[int(value.strip())]
+    except OSError:
+        pass
+    return None
+
+
+def aspect_environment(aspect):
+    """The game's projection (src/patches/widescreen) and the presenter's display
+    shape for an aspect ratio; nothing for the original 4:3. 21:9 is shown at
+    64:27 (2560x1080, about 3440x1440)."""
+    return {'4:3': {},
+            '16:9': {'PUNISHER_WIDESCREEN': '1', 'RECOMP_DISPLAY_ASPECT': '16:9'},
+            '21:9': {'PUNISHER_WIDESCREEN': '21:9', 'RECOMP_DISPLAY_ASPECT': '64:27'},
+            '32:9': {'PUNISHER_WIDESCREEN': '32:9', 'RECOMP_DISPLAY_ASPECT': '32:9'}}[aspect]
+
+
+def texture_pack_environment(dump=False):
+    """HD texture packs (docs/TEXTURE_PACKS.md): replacements are read from
+    mods/textures in the game folder; --dump-textures writes the game's
+    textures to mods/texture_dump to make one. Same on both platforms."""
+    env = {'PUNISHER_TEXTURE_PACK': str(ROOT / 'mods' / 'textures')}
+    if dump:
+        env['PUNISHER_TEXTURE_DUMP'] = str(ROOT / 'mods' / 'texture_dump')
+    return env
+
+
 def saved_fps_cap(path):
     """fps_cap=N from the F1 menu's settings file (60 when absent or invalid; 0 = uncapped)."""
     try:
@@ -370,6 +419,7 @@ def main():
     parser.add_argument('--no-render-worker', action='store_true', help='Rollback: run renderer calls on the command-walk thread (no render worker, no early releases)')
     parser.add_argument('--general-pixel-shader', action='store_true', help='Rollback: draw every state with the general combiner pixel shader instead of specialised variants')
     parser.add_argument('--no-upload-ring', action='store_true', help='Rollback: a DISCARD map for every geometry upload instead of appending to rings')
+    parser.add_argument('--dump-textures', action='store_true', help='Write each game texture once to mods/texture_dump, to make an HD texture pack (docs/TEXTURE_PACKS.md)')
     parser.add_argument('--no-shader-cache', action='store_true', help='Rollback: compile every shader at each start instead of reusing the cached bytecode')
     parser.add_argument('--fps-cap', type=int, default=None, help='Frame-rate limit on the game thread (default: the F1 menu choice, else 60, a locked 60 fps); 0 runs uncapped')
     parser.add_argument('--guest-vsync', action='store_true', help="Rollback: keep the game's own vsync switch on (its per-frame GPU wait); off is the default since the 2026-11-29 freeze-route playtest")
@@ -378,6 +428,7 @@ def main():
     parser.add_argument('--render-scale', type=int, choices=(1, 2, 3, 4), default=None, help='Internal resolution multiple (2 = 1280x960, 3 = 1920x1440, 4 = 2560x1920); needs the GPU frame hand-off. Default: the F1 menu choice saved in the profile, else 1')
     parser.add_argument('--cpu-present', action='store_true', help='Rollback: copy each frame through guest memory instead of the GPU frame hand-off')
     parser.add_argument('--aspect-4x3', action='store_true', help='Original 4:3 picture instead of the default native 16:9 widescreen')
+    parser.add_argument('--aspect', choices=ASPECTS, help='Aspect ratio (default: the saved choice, else 16:9); 21:9 and 32:9 are ultrawide')
     parser.add_argument('--sync-fence', action='store_true', help='Rollback: drain at every software method and signal the method-5 fence immediately (async releases stay on)')
     parser.add_argument('--sync-semaphore', action='store_true', help='Rollback: synchronous guest semaphore releases (drain the GPU at every release)')
     parser.add_argument('--no-raw-program', action='store_true', help='Diagnostic: expand programmable vertex inputs on the CPU instead of the raw GPU path')
@@ -454,6 +505,15 @@ def main():
     if not args.xinput_only:
         from controller_support import controller_environment
         env.update(controller_environment(receipt, ROOT, exe))
+    # The saved choices of Options > Recomp Options / the F1 menu; --retail and
+    # --aspect-4x3 still win.
+    settings_file = profile / 'settings.ini'
+    if saved_switch(settings_file, 'uncensored') is False:
+        args.retail = True
+    if args.aspect_4x3:
+        args.aspect = '4:3'
+    elif args.aspect is None:
+        args.aspect = saved_aspect(settings_file) or '16:9'
     env.update(uncensor_environment(args.retail))
     if not args.no_raw_program and raw_program_capability(receipt):
         env['PUNISHER_RAW_PROGRAM'] = '1'
@@ -465,7 +525,6 @@ def main():
         if not args.single_submit:
             env['PUNISHER_SUBMIT_THREAD'] = '1'
     # The F1 menu's Graphics choice (written to the profile, applied at the next start).
-    settings_file = profile / 'settings.ini'
     env['PUNISHER_SETTINGS'] = str(settings_file)
     explicit_scale = args.render_scale is not None
     if not explicit_scale:
@@ -505,6 +564,7 @@ def main():
         env['PUNISHER_PB_RUNS'] = '1'
     if not args.no_shader_cache and shader_cache_capability(receipt):
         env['PUNISHER_SHADER_CACHE'] = str(profile / 'shader_cache')
+    env.update(texture_pack_environment(args.dump_textures))
     # Opt-in since a playtest froze with it on (playtest_freeze_01); only with
     # the RunPushBuffer return guard that fixes that freeze.
     # The RunPushBuffer return guard and fixup throttle, in every mode: a heavy
@@ -526,9 +586,8 @@ def main():
         args.fps_cap = saved_fps_cap(settings_file)
     if args.fps_cap:
         env['PUNISHER_FRAME_CAP'] = str(args.fps_cap)
-    if not args.aspect_4x3 and widescreen_capability(receipt):
-        env['PUNISHER_WIDESCREEN'] = '1'
-        env['RECOMP_DISPLAY_ASPECT'] = '16:9'
+    if args.aspect != '4:3' and widescreen_capability(receipt):
+        env.update(aspect_environment(args.aspect))
     report = dict(audio_backend='legacy-bypass' if args.legacy_audio else ('xemu-c' if args.gp_dsp else 'verified-gp-jit'),
                   gp_backend_sha256=digest(gp_jit) if gp_jit is not None else None,
                   executable=str(exe), executable_sha256=exe_hash, game_module=(receipt.get('game_module') or {}).get('sha256'), saves=str(saves),

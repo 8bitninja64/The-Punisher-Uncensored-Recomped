@@ -29,7 +29,9 @@ import subprocess
 import sys
 
 from benchmark_checkpoint import ROOT, FIXTURE, EXPECTED_XBE, digest, inventory
-from play_native import RUNPB_RETURN_ENV, saved_fps_cap, saved_render_scale, seed_saves, uncensor_environment
+from play_native import (ASPECTS, RUNPB_RETURN_ENV, aspect_environment, saved_aspect, saved_fps_cap,
+                         saved_render_scale, saved_switch, seed_saves, texture_pack_environment,
+                         uncensor_environment)
 
 EXE = ROOT / 'build/linux/punisher_linux'
 GP_JIT = ROOT / 'build/linux/audio/punisher_gp_jit.so'
@@ -108,6 +110,7 @@ def renderer_defaults(args, profile):
         env['PUNISHER_PB_RUNS'] = '1'
     if not args.no_shader_cache:
         env['PUNISHER_SHADER_CACHE'] = str(profile / 'shader_cache')
+    env.update(texture_pack_environment(getattr(args, 'dump_textures', False)))
     # Presentation, as Windows: the renderer presents to the window on the GPU
     # (src/renderer/window_present_linux.inc), and the F1 menu's render scale
     # (settings.ini in the profile) applies; --gdi-present keeps the window's
@@ -148,9 +151,7 @@ def game_defaults(args):
             env['PUNISHER_GUEST_VSYNC'] = '0'
     elif args.guest_vsync_off:
         raise ValueError('--guest-vsync-off needs the runpb-return guard (not --no-runpb-guard)')
-    if not args.aspect_4x3:
-        env['PUNISHER_WIDESCREEN'] = '1'
-        env['RECOMP_DISPLAY_ASPECT'] = '16:9'
+    env.update(aspect_environment('4:3' if args.aspect_4x3 else (getattr(args, 'aspect', None) or '16:9')))
     fps_cap = getattr(args, 'fps_cap', None)
     fps_cap = 60 if fps_cap is None else fps_cap
     if fps_cap:   # as Windows: the game thread's frame limiter (docs/LOCKED_60.md)
@@ -209,6 +210,8 @@ def main():
     parser.add_argument('--legacy-audio', action='store_true', help='Explicit diagnostic control: the older audio bypass')
     # Rollbacks, named as in scripts/play_native.py.
     parser.add_argument('--aspect-4x3', action='store_true', help='Rollback: the original 4:3 projection and display')
+    parser.add_argument('--dump-textures', action='store_true', help='Write each game texture once to mods/texture_dump, to make an HD texture pack (docs/TEXTURE_PACKS.md)')
+    parser.add_argument('--aspect', choices=ASPECTS, help='Aspect ratio (default: the saved choice, else 16:9); 21:9 and 32:9 are ultrawide')
     parser.add_argument('--fps-cap', type=int, default=None, help='Frame-rate limit on the game thread (default: the F1 menu choice, else 60); 0 runs uncapped')
     parser.add_argument('--guest-vsync', action='store_true', help="Rollback: keep the game's own per-frame vsync wait")
     parser.add_argument('--guest-vsync-off', action='store_true', help='Compatibility: the default already turns the switch off')
@@ -261,6 +264,11 @@ def main():
     audio, audio_name = audio_environment(args.legacy_audio)
     env.update(audio)
     env.update(controller_environment())
+    # As Windows: the saved Recomp Options / F1 choices; --retail and --aspect-4x3 still win.
+    if saved_switch(profile / 'settings.ini', 'uncensored') is False:
+        args.retail = True
+    if not args.aspect_4x3 and args.aspect is None:
+        args.aspect = saved_aspect(profile / 'settings.ini') or '16:9'
     env.update(uncensor_environment(args.retail))
     if getattr(args, 'fps_cap', None) is None:   # as Windows: the F1 menu's saved choice, else 60
         args.fps_cap = saved_fps_cap(profile / 'settings.ini')

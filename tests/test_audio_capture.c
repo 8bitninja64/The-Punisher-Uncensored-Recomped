@@ -18,6 +18,29 @@ void sub_002921A6_gen(void) { ++calls; g_esp+=16; } /* native matmul fallback; P
 void sub_000B8D70(void) { ++calls; g_esp+=4; } /* unlock_all handler; PUNISHER_TEST_UNLOCK_ALL unset here */
 int punisher_unlock_all_take(void) { return 0; }
 void punisher_unlock_all_note_done(void) {}
+/* Options > Recomp Options (src/patches/recomp_options.inc): not exercised here. */
+void sub_000BE750_gen(void) {}
+void sub_000BE5D0_gen(void) {}
+void sub_000BB960_gen(void) {}
+void sub_000BB350_gen(void) {}
+void sub_000BB260_gen(void) {}
+void sub_000BB220_gen(void) {}
+void sub_00188FC0(void) {}
+void sub_00094BA0(void) {}
+void sub_000C3210(void) {}
+void sub_000AEA80(void) {}
+void sub_000AE9F0(void) {}
+void sub_000C2280(void) {}
+uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment) { (void)size; (void)alignment; return 0; }
+const char *recomp_setting_label(int id) { (void)id; return ""; }
+int recomp_setting_get(int id) { (void)id; return 0; }
+const char *recomp_setting_value_text(int id, int value) { (void)id; (void)value; return ""; }
+int recomp_setting_step(int id, int delta, const char *who) { (void)id; (void)delta; (void)who; return 0; }
+int recomp_setting_available(int id) { (void)id; return 0; }
+int recomp_setting_needs_restart(int id) { (void)id; return 0; }
+void recomp_settings_restore_defaults(const char *who) { (void)who; }
+void recomp_settings_unlock_all(const char *who) { (void)who; }
+int recomp_settings_unlock_all_state(void) { return 0; }
 extern void sub_00298BCC(void);
 extern void sub_002988E1(void);
 extern void sub_0029A1E2(void);

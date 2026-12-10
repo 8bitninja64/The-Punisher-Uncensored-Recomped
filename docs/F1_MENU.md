@@ -1,5 +1,7 @@
 # In-game F1 menu — 2026-11-26
 
+> 2026-12-10: the same settings are also in the game's own menu, Options > Recomp Options (docs/RECOMP_OPTIONS.md). Both use one backend, src/ui/recomp_settings.c; this overlay stays as the developer/debug fallback.
+
 Press **F1** in the game window to open or close the menu. While it is open, key presses and the mouse go to the menu; key releases still reach the game, so nothing stays held.
 
 | Item | What it does |

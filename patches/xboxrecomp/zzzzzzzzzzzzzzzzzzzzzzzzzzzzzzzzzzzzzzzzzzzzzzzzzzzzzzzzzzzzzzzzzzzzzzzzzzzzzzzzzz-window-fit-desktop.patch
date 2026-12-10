@@ -1,0 +1,65 @@
+--- a/src/video/fb_present.c
++++ b/src/video/fb_present.c
+@@ -587,6 +587,23 @@ static DWORD WINAPI fb_thread(LPVOID unused)
+                                && r.bottom - r.top <= work.bottom - work.top))
+                 break;
+         }
++        if (r.right - r.left > work.right - work.left || r.bottom - r.top > work.bottom - work.top) {
++            /* Still too big at 1x (an ultrawide display shape on a narrower
++             * desktop): fit the work area, keeping the shape, so the window is
++             * neither clamped by Windows nor centred partly off-screen. */
++            RECT border = {0, 0, 0, 0};
++            double cw = (double)xbox_display_width(s_fb_width, s_fb_height), ch = (double)s_fb_height;
++            double kx, ky, k;
++            AdjustWindowRect(&border, WS_OVERLAPPEDWINDOW, FALSE);
++            kx = ((work.right - work.left) - (border.right - border.left)) / cw;
++            ky = ((work.bottom - work.top) - (border.bottom - border.top)) / ch;
++            k = kx < ky ? kx : ky;
++            if (k > 0.1) {
++                r.left = 0; r.top = 0;
++                r.right = (LONG)(cw * k); r.bottom = (LONG)(ch * k);
++                AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
++            }
++        }
+         hwnd = CreateWindowExA(0, "XboxRecompFramebuffer", "Xbox Recomp - Framebuffer",
+                                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                                work.left + ((work.right - work.left) - (r.right - r.left)) / 2,
+--- a/src/video/fb_present_sdl.c
++++ b/src/video/fb_present_sdl.c
+@@ -322,6 +322,7 @@ int xbox_HostWindowMain(int (*guest_main)(void))
+ 
+     e = getenv("RECOMP_PRESENT_VSYNC");
+     vsync = !e || env_on("RECOMP_PRESENT_VSYNC");
++    int win_w, win_h;
+     e = getenv("RECOMP_WINDOW_SCALE");
+     scale = e ? atoi(e) : 2;
+     if (scale < 1 || scale > 8)
+@@ -341,9 +342,26 @@ int xbox_HostWindowMain(int (*guest_main)(void))
+     s_gpu_mode = g_fb_sdl_gpu_present && env_on("RECOMP_D3D_PRESENT");
+     if (s_gpu_mode)
+         window_flags |= SDL_WINDOW_VULKAN;
++    {
++        /* As on Windows: a smaller integer scale until the window fits the
++         * usable desktop, then (an ultrawide display shape on a narrower
++         * desktop) the largest size that fits, keeping the shape. */
++        SDL_Rect usable;
++        int dw = (int)xbox_display_width(FB_W, FB_H);
++        win_w = dw * scale; win_h = (int)FB_H * scale;
++        if (SDL_GetDisplayUsableBounds(0, &usable) == 0 && usable.w > 0 && usable.h > 0) {
++            while (scale > 1 && (dw * scale > usable.w || (int)FB_H * scale > usable.h))
++                scale--;
++            win_w = dw * scale; win_h = (int)FB_H * scale;
++            if (win_w > usable.w || win_h > usable.h) {
++                double kx = (double)usable.w / dw, ky = (double)usable.h / FB_H;
++                double k = kx < ky ? kx : ky;
++                if (k > 0.1) { win_w = (int)(dw * k); win_h = (int)(FB_H * k); }
++            }
++        }
++    }
+     win = SDL_CreateWindow(s_title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+-                           (int)xbox_display_width(FB_W, FB_H) * scale, (int)FB_H * scale,
+-                           window_flags);
++                           win_w, win_h, window_flags);
+     ren = win && !s_gpu_mode ? SDL_CreateRenderer(win, -1,
+                                    vsync ? SDL_RENDERER_PRESENTVSYNC : 0)
+               : NULL;

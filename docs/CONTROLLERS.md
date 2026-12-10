@@ -75,3 +75,12 @@ and reconnect verification remain necessary for newly added devices.
 References: [SDL2 controller updates](https://wiki.libsdl.org/SDL2/SDL_GameControllerUpdate),
 [SDL2 source](https://github.com/libsdl-org/SDL/tree/release-2.32.10),
 [mapping database](https://github.com/mdqinc/SDL_GameControllerDB).
+
+## Raw-input pads (2026-12-10, GitHub issue #4)
+
+SDL 2.32 on Windows adds Xbox One/Series pads, and virtual pads from DS4Windows or Steam,
+through raw input: WM_INPUT_DEVICE_CHANGE / WM_INPUT on a hidden window that its thread
+must pump. The controller worker only called SDL_PumpEvents, so these pads never appeared
+(a native DualSense over HIDAPI did). controller_sdl.c now sets `SDL_JOYSTICK_THREAD=1`
+and pumps the worker's messages too. Probe checks pass; no physical Xbox or DualSense pad
+has been tested here.

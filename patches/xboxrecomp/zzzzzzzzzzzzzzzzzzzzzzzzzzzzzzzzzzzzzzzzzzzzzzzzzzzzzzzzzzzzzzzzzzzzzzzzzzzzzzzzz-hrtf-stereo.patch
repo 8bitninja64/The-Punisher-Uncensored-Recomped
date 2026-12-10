@@ -1,0 +1,168 @@
+--- a/src/apu/apu_state.h
++++ b/src/apu/apu_state.h
+@@ -234,7 +234,9 @@ hrtf_filter_set_target_params(HrtfFilter *f, float hrir_coeff[2][HRTF_NUM_TAPS],
+         for (int k = 0; k < HRTF_NUM_TAPS; k++) {
+             s += fabsf(coeff[k]);
+         }
+-        if (s == 0.0f || s == 1.0f) break;
++        /* Skip normalising this ear only; the other must still be copied
++         * (xemu breaks out of the loop here, dropping the right ear). */
++        if (s == 0.0f || s == 1.0f) continue;
+         for (int k = 0; k < HRTF_NUM_TAPS; k++) {
+             coeff[k] /= s;
+         }
+--- a/src/apu/apu_vp.c
++++ b/src/apu/apu_vp.c
+@@ -177,6 +177,33 @@ static bool is_voice_locked(MCPXAPUState *d, uint16_t v)
+     return d->vp.voice_locked[v] != 0;
+ }
+ 
++/* HRTF entry refresh. Hardware filters a 3D voice with the HRTF entry its
++ * voice structure names, as that entry is now. The filter here copied an
++ * entry only when SET_VOICE_TAR_HRTF named it, so a title that rewrites
++ * entries as sources move (The Punisher: two entries per voice, ~200 writes
++ * a second, asymmetric HRIRs and ITDs of several samples) kept the neutral
++ * filter it set up at start: every 3D voice came out with identical left and
++ * right channels. Each entry write bumps a generation; a voice re-applies its
++ * entry when the handle or the generation differs from what it applied. */
++static uint32_t s_hrtf_entry_gen[HRTF_ENTRY_COUNT];
++static struct { uint16_t handle; uint32_t gen; } s_hrtf_applied[MCPX_HW_MAX_3D_VOICES];
++
++static void hrtf_entry_changed(int entry)
++{
++    if (entry >= 0 && entry < HRTF_ENTRY_COUNT) s_hrtf_entry_gen[entry]++;
++}
++
++static void hrtf_voice_apply(MCPXAPUState *d, int v, uint16_t handle)
++{
++    if (v < 0 || v >= MCPX_HW_MAX_3D_VOICES || handle >= HRTF_ENTRY_COUNT) return;
++    if (s_hrtf_applied[v].handle == handle && s_hrtf_applied[v].gen == s_hrtf_entry_gen[handle]) return;
++    hrtf_filter_set_target_params(&d->vp.filters[v].hrtf,
++                                  d->vp.hrtf.entries[handle].hrir,
++                                  d->vp.hrtf.entries[handle].itd);
++    s_hrtf_applied[v].handle = handle;
++    s_hrtf_applied[v].gen = s_hrtf_entry_gen[handle];
++}
++
+ /* ============================================================
+  * HRIR coefficient setter
+  * ============================================================ */
+@@ -186,6 +213,7 @@ static void set_hrir_coeff_tar(MCPXAPUState *d, int channel, int coeff_idx,
+ {
+     int entry = d->vp.hrtf.current_entry;
+     d->vp.hrtf.entries[entry].hrir[channel][coeff_idx] = int8_to_float(value);
++    hrtf_entry_changed(entry);
+ }
+ 
+ /* ============================================================
+@@ -378,9 +406,8 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
+         if (current_voice < MCPX_HW_MAX_3D_VOICES &&
+             handle != HRTF_NULL_HANDLE) {
+             assert(handle < HRTF_ENTRY_COUNT);
+-            hrtf_filter_set_target_params(&d->vp.filters[current_voice].hrtf,
+-                                          d->vp.hrtf.entries[handle].hrir,
+-                                          d->vp.hrtf.entries[handle].itd);
++            s_hrtf_applied[current_voice].gen = s_hrtf_entry_gen[handle] - 1; /* force */
++            hrtf_voice_apply(d, current_voice, (uint16_t)handle);
+         }
+         break;
+     }
+@@ -536,6 +563,7 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
+             set_hrir_coeff_tar(d, 0, 30, left30);
+             set_hrir_coeff_tar(d, 1, 30, right30);
+             d->vp.hrtf.entries[d->vp.hrtf.current_entry].itd = s6p9_to_float(itd);
++            hrtf_entry_changed(d->vp.hrtf.current_entry);
+         } else if (method >= NV1BA0_PIO_SET_SSL_SEGMENT_OFFSET &&
+                    method < NV1BA0_PIO_SET_SSL_SEGMENT_LENGTH + 8 * 64) {
+             assert((method & 0x3) == 0);
+@@ -1585,6 +1613,7 @@ static void voice_process(MCPXAPUState *d,
+             (uint16_t)voice_get_mask(d, v, NV_PAVS_VOICE_CFG_HRTF_TARGET,
+                                      NV_PAVS_VOICE_CFG_HRTF_TARGET_HANDLE);
+         if (hrtf_handle != HRTF_NULL_HANDLE) {
++            hrtf_voice_apply(d, (int)v, hrtf_handle);
+ #ifdef PUNISHER_HRTF_EXACT
+             static int hrtf_reference = -1;
+             if (hrtf_reference < 0) {
+@@ -1614,13 +1643,23 @@ static void voice_process(MCPXAPUState *d,
+          * every 32 samples turned a voice whose volume the title changes
+          * every frame (an engine that follows the revs) into a buzz at the
+          * frame rate. Ramp from the gain the last frame ended on. */
++        /* A 3D voice's first four bins are the HRTF submixes, which titles
++         * set ear by ear: DirectSound programs SET_HRTF_SUBMIXES with the
++         * crosstalk bins 6, 8, 7, 9 (front-left, back-left, front-right,
++         * back-right) and the voice volumes pan front/back in the pairs
++         * (0,2) and (1,3). So slots 0-1 take the left ear and 2-3 the right.
++         * Feeding them left, right, left, right (xemu's b % channels) put the
++         * left ear in both front bins and the right ear in both back bins,
++         * and the speaker mix of every 3D voice came out exactly mono. */
++        int ch = ((v < MCPX_HW_MAX_3D_VOICES) && (b < 4) && output_channels == 2)
++                     ? (b >> 1) : (b % output_channels);
+         MCPXAPUVoiceFilter *f = &d->vp.filters[v];
+         float g0 = f->gain_valid ? f->gain_prev[b] : g;
+         float step = (g - g0) / NUM_SAMPLES_PER_FRAME;
+         f->gain_prev[b] = g;
+         for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++) {
+             mixbins[bin[b]][i] +=
+-                (g0 + step * (i + 1)) * samples[i][b % output_channels];
++                (g0 + step * (i + 1)) * samples[i][ch];
+         }
+     }
+     d->vp.filters[v].gain_valid = true;
+@@ -1789,4 +1828,6 @@ void mcpx_apu_vp_reset(MCPXAPUState *d)
+     for (int v = 0; v < MCPX_HW_MAX_VOICES; v++) {
+         hrtf_filter_init(&d->vp.filters[v].hrtf);
+     }
++    memset(s_hrtf_entry_gen, 0, sizeof(s_hrtf_entry_gen));
++    memset(s_hrtf_applied, 0, sizeof(s_hrtf_applied));
+ }
+--- a/tests/apu_vp/test_main.c
++++ b/tests/apu_vp/test_main.c
+@@ -213,10 +213,12 @@ static void mono_hrtf_keeps_binaural_channels(void)
+     static MCPXAPUState d;
+     static float mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME];
+     const uint16_t v = 0;
+-    const uint32_t vola_binaural =
+-        0xFFFFFFFFu &
+-        ~NV_PAVS_VOICE_TAR_VOLA_VOLUME0 &
+-        ~NV_PAVS_VOICE_TAR_VOLA_VOLUME1;
++    /* DirectSound's own routing: SET_HRTF_SUBMIXES 6, 8, 7, 9 (crosstalk
++     * front-left, back-left, front-right, back-right), so slots 0-1 are the
++     * left ear and 2-3 the right; a source in front is audible in slots 0
++     * and 2 only. */
++    const uint32_t vola_front = 0xFFFFFFFFu & ~NV_PAVS_VOICE_TAR_VOLA_VOLUME0;
++    const uint32_t volb_front = 0xFFFFFFFFu & ~NV_PAVS_VOICE_TAR_VOLB_VOLUME2;
+     HrtfFilter *hrtf;
+ 
+     memset(s_ram, 0, RAM_SIZE);
+@@ -224,8 +226,8 @@ static void mono_hrtf_keeps_binaural_channels(void)
+     memset(mixbins, 0, sizeof(mixbins));
+     d.regs[NV_PAPU_VPVADDR] = VOICE_BASE;
+     d.vp.hrtf_submix[0] = 6;
+-    d.vp.hrtf_submix[1] = 7;
+-    d.vp.hrtf_submix[2] = 8;
++    d.vp.hrtf_submix[1] = 8;
++    d.vp.hrtf_submix[2] = 7;
+     d.vp.hrtf_submix[3] = 9;
+ 
+     set_voice_reg(v, NV_PAVS_VOICE_CFG_FMT,
+@@ -233,8 +235,8 @@ static void mono_hrtf_keeps_binaural_channels(void)
+     set_voice_reg(v, NV_PAVS_VOICE_PAR_STATE,
+                   NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE);
+     set_voice_reg(v, NV_PAVS_VOICE_CFG_HRTF_TARGET, 0);
+-    set_voice_reg(v, NV_PAVS_VOICE_TAR_VOLA, vola_binaural);
+-    set_voice_reg(v, NV_PAVS_VOICE_TAR_VOLB, 0xFFFFFFFFu);
++    set_voice_reg(v, NV_PAVS_VOICE_TAR_VOLA, vola_front);
++    set_voice_reg(v, NV_PAVS_VOICE_TAR_VOLB, volb_front);
+     set_voice_reg(v, NV_PAVS_VOICE_TAR_VOLC, 0xFFFFFFFFu);
+     for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++)
+         mixbins[20][i] = 1.0f;
+@@ -248,7 +250,8 @@ static void mono_hrtf_keeps_binaural_channels(void)
+     voice_process(&d, mixbins, d.vp.sample_buf, v, 0);
+     for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++) {
+         if (fabsf(mixbins[6][i] - 1.0f) > 1e-6f ||
+-            fabsf(mixbins[7][i] + 1.0f) > 1e-6f) {
++            fabsf(mixbins[7][i] + 1.0f) > 1e-6f ||
++            fabsf(mixbins[8][i]) > 1e-6f || fabsf(mixbins[9][i]) > 1e-6f) {
+             CHECK(0,
+                   "mono HRTF sample %d routed left/right as %f/%f, expected 1/-1",
+                   i, mixbins[6][i], mixbins[7][i]);

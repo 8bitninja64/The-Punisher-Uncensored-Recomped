@@ -41,22 +41,24 @@
       "label": "Uncensored",
       "help": "Full-colour environment kills and the restored blood. Off plays the censored retail version.",
       "group": "Game",
-      "in": "args",
       "choices": [
-        { "label": "On", "args": [] },
-        { "label": "Off (retail)", "args": ["--retail"] }
-      ]
+        { "label": "On", "set": { "uncensored": "1" } },
+        { "label": "Off (retail)", "set": { "uncensored": "0" } }
+      ],
+      "defaults": { "uncensored": "1" }
     },
     {
-      "id": "aspect",
+      "id": "widescreen",
       "label": "Aspect Ratio",
-      "help": "16:9 uses the game's own widescreen view. 4:3 is the original picture.",
+      "help": "16:9 uses the game's own widescreen view; 21:9 and 32:9 widen it for ultrawide screens (the HUD is stretched). 4:3 is the original picture.",
       "group": "Video",
-      "in": "args",
       "choices": [
-        { "label": "16:9", "args": [] },
-        { "label": "4:3 (original)", "args": ["--aspect-4x3"] }
-      ]
+        { "label": "16:9", "set": { "widescreen": "1" } },
+        { "label": "21:9 (ultrawide)", "set": { "widescreen": "2" } },
+        { "label": "32:9 (super ultrawide)", "set": { "widescreen": "3" } },
+        { "label": "4:3 (original)", "set": { "widescreen": "0" } }
+      ],
+      "defaults": { "widescreen": "1" }
     },
     {
       "id": "render_scale",

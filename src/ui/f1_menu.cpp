@@ -66,7 +66,10 @@ void controllers()
 
 void quit() { PostMessage(s_hwnd, WM_CLOSE, 0, 0); }
 
-const F1MenuPlatform kPlatform = {"Windows (D3D11)", toggle_fullscreen, controllers, quit, true};
+// The presenter's fullscreen is a borderless popup over the monitor (fb_present.c).
+bool is_fullscreen() { return s_hwnd && (GetWindowLongPtrA(s_hwnd, GWL_STYLE) & WS_POPUP) != 0; }
+
+const F1MenuPlatform kPlatform = {"Windows (D3D11)", toggle_fullscreen, controllers, quit, true, is_fullscreen};
 
 // Every pad's physical buttons; the left stick counts as the D-pad.
 uint16_t pad_buttons()
@@ -104,6 +107,7 @@ void on_draw(void *render_target, uint32_t w, uint32_t h)
     f1_menu_ui_tick(now);
     if (!s_ready)
         return;
+    f1_menu_ui_service(kPlatform);
     f1_menu_ui_pad(pad_buttons(), now);
     static bool owned;
     if (owned != f1_menu_ui_is_open()) {

@@ -12,3 +12,8 @@ __pycache__/
 
 # Release packages (scripts/package_release.py)
 /dist/
+
+# HD texture packs (docs/TEXTURE_PACKS.md): only the folder README is tracked.
+mods/textures/*
+!mods/textures/README.txt
+mods/texture_dump/

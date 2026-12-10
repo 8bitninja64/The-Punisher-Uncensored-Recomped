@@ -85,6 +85,7 @@ add_executable(punisher_linux
   "${ROOT}/src/patches/uncensored/env_kill_color.c"
   "${ROOT}/src/patches/widescreen/widescreen.c"
   "${ROOT}/src/patches/cheats/cheats.c"
+  "${ROOT}/src/ui/recomp_settings.c"
   "${ROOT}/src/patches/frame_sync/frame_sync.c"
   "${ROOT}/src/patches/uncensored/asset_overlay.c"
   ${RUNTIME_GAME_CODE})
@@ -177,6 +178,11 @@ add_executable(test_env_kill_color "${ROOT}/tests/test_env_kill_color.c" "${ROOT
 add_test(NAME env_kill_color COMMAND test_env_kill_color)
 add_executable(test_asset_overlay "${ROOT}/tests/test_asset_overlay.c" "${ROOT}/src/patches/uncensored/asset_overlay.c")
 add_test(NAME asset_overlay COMMAND test_asset_overlay)
+add_executable(test_recomp_settings "${ROOT}/tests/test_recomp_settings.c" "${ROOT}/src/ui/recomp_settings.c")
+add_test(NAME recomp_settings COMMAND test_recomp_settings "${CMAKE_CURRENT_BINARY_DIR}/test_recomp_settings.ini")
+add_executable(test_texture_pack "${ROOT}/tests/test_texture_pack.cpp")
+target_include_directories(test_texture_pack PRIVATE "${ROOT}/src")
+add_test(NAME texture_pack COMMAND test_texture_pack)
 add_test(NAME vpp_pack COMMAND "${Python3_EXECUTABLE}" "${ROOT}/tests/test_vpp_pack.py" WORKING_DIRECTORY "${ROOT}")
 add_executable(test_dsp_conditional "${ROOT}/tests/test_dsp_conditional.c")
 target_link_libraries(test_dsp_conditional PRIVATE punisher_dsp_core m)
@@ -325,6 +331,7 @@ if(PUNISHER_GAME_MODULE)
             --out "${CMAKE_BINARY_DIR}/module/runtime_glue.c" ${RUNTIME_SCAN}
     DEPENDS "${ROOT}/tools/module_split/gen_runtime_glue.py" ${RUNTIME_SCAN}
             "${ROOT}/src/patches/shared_hooks.inc" "${ROOT}/src/patches/fixup_throttle.inc"
+            "${ROOT}/src/patches/recomp_options.inc"
     VERBATIM)
   if(PUNISHER_HAVE_GAME_CODE)
     add_dependencies(punisher_linux punisher_game)

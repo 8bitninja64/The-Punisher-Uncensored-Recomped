@@ -82,3 +82,18 @@ once:
 - no faults, and the fixture is unchanged.
 
 Also: ctest 104/104 (widescreen_hook covers off-restoration), and f1_menu_check passes.
+
+## Ultrawide (2026-12-10, GitHub issue #3)
+
+The setting is an aspect ratio: `widescreen=0` 4:3, `1` 16:9, `2` 21:9, `3` 32:9 in
+settings.ini; `PUNISHER_WIDESCREEN` takes `1`/`16:9`, `21:9`, `32:9`. The hook writes
+`width/height * factor` with factor 0.75, 0.5625, 27/64 or 9/32 (the game's own formula
+with the display's height/width), only over the game's 4:3 value or a value of its own
+for the current size, so modes change live. `RECOMP_DISPLAY_ASPECT` follows: 16:9, 64:27
+(2560x1080, about 3440x1440) or 32:9 (5120x1440, 3840x1080). Launchers: `--aspect
+4:3|16:9|21:9|32:9`; `--aspect-4x3` still works.
+
+Limits: the HUD and menus stretch horizontally, as with the game's own 16:9. The render
+scale is uniform, so at 32:9 horizontal detail is lower; Render Scale 3x or 4x keeps it
+sharp. A window wider than the desktop is shrunk to fit with its shape (framework patch
+window-fit-desktop). Evidence ultrawide_02.

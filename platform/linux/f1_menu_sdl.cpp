@@ -72,7 +72,13 @@ void quit()
 }
 
 // render_scale: only the D3D11 window presenter has it (f1_linux_gpu_ready).
-F1MenuPlatform s_platform = {"Linux (SDL2 + SDL_Renderer)", toggle_fullscreen, controllers, quit, false};
+bool is_fullscreen()
+{
+    return s_window && (SDL_GetWindowFlags(s_window) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
+}
+
+F1MenuPlatform s_platform = {"Linux (SDL2 + SDL_Renderer)", toggle_fullscreen, controllers, quit, false,
+                             is_fullscreen};
 std::recursive_mutex s_imgui_mutex;
 
 // What the game sees of a pad while the menu uses it: the same rule as Windows
@@ -110,6 +116,7 @@ int on_draw(SDL_Renderer *renderer, uint32_t w, uint32_t h)
     f1_menu_ui_tick(now);
     if (!s_ready)
         return 0;
+    f1_menu_ui_service(s_platform);
     pad_tick(now);
     if (!f1_menu_ui_wants_frame(now))
         return 0;

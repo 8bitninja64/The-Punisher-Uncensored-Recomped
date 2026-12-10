@@ -20,6 +20,7 @@ struct F1MenuPlatform {
     void (*controllers)(void);         // ImGui widgets listing connected pads
     void (*quit)(void);                // ends the game process (after the menu's confirmation)
     bool render_scale;                 // the renderer supports PUNISHER_RENDER_SCALE (Graphics page)
+    bool (*is_fullscreen)(void);       // the window's state (NULL: unknown)
 };
 
 // XInput button bits used for the pad (the left stick folds into the D-pad).
@@ -34,6 +35,10 @@ enum : uint16_t {
 void f1_menu_ui_setup(void);
 // Once per presented frame, before deciding whether to draw.
 void f1_menu_ui_tick(uint64_t now_ms);
+// Once per presented frame on the window thread, after f1_menu_ui_tick: carries
+// out a fullscreen change asked for elsewhere (Options > Recomp Options) and
+// reports the window's state to the shared settings (src/ui/recomp_settings.h).
+void f1_menu_ui_service(const F1MenuPlatform &platform);
 // Once per presented frame, before ImGui::NewFrame(): every pad's physical
 // buttons OR'ed together (the left stick folded into the D-pad). Opens/closes
 // on Back+Start or Guide and, while open, feeds navigation keys to ImGui.
@@ -49,6 +54,6 @@ void f1_menu_ui_toggle_open(void);
 void f1_menu_ui_close(void);
 // The single Uncensored switch (also bound to U while the menu is open).
 void f1_menu_ui_toggle_uncensored(void);
-/* Flip the game's widescreen projection and the 16:9 display together. */
+/* Next aspect ratio (4:3, 16:9, 21:9, 32:9): projection and display together. */
 void f1_menu_ui_toggle_widescreen(void);
 bool f1_menu_ui_uncensored(void);

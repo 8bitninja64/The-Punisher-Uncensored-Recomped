@@ -1,4 +1,6 @@
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -145,6 +147,33 @@ class PlayLauncher(unittest.TestCase):
             self.assertEqual(play.saved_fps_cap(path),0)
             path.write_text('fps_cap=5\n')
             self.assertEqual(play.saved_fps_cap(path),60)
+
+    def test_saved_switches(self):
+        # Options > Recomp Options / F1: uncensored=, widescreen= (None = the launcher's default)
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'settings.ini'
+            self.assertIsNone(play.saved_switch(path,'uncensored'))
+            path.write_text('# menu\nuncensored=0\nwidescreen=1\nfps_cap=60\n')
+            self.assertIs(play.saved_switch(path,'uncensored'),False)
+            self.assertIs(play.saved_switch(path,'widescreen'),True)
+            path.write_text('uncensored=yes\nwidescreen=2\n')
+            self.assertIsNone(play.saved_switch(path,'uncensored'))
+            self.assertIsNone(play.saved_switch(path,'widescreen'))
+
+    def test_saved_aspect(self):
+        # widescreen=0..3 is 4:3, 16:9, 21:9, 32:9 (issue #3); 21:9 is shown at 64:27.
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'settings.ini'
+            self.assertIsNone(play.saved_aspect(path))
+            for value,aspect in (('0','4:3'),('1','16:9'),('2','21:9'),('3','32:9')):
+                path.write_text('widescreen='+value+'\n')
+                self.assertEqual(play.saved_aspect(path),aspect)
+            path.write_text('widescreen=4\n')
+            self.assertIsNone(play.saved_aspect(path))
+        self.assertEqual(play.aspect_environment('4:3'),{})
+        self.assertEqual(play.aspect_environment('16:9'),{'PUNISHER_WIDESCREEN':'1','RECOMP_DISPLAY_ASPECT':'16:9'})
+        self.assertEqual(play.aspect_environment('21:9'),{'PUNISHER_WIDESCREEN':'21:9','RECOMP_DISPLAY_ASPECT':'64:27'})
+        self.assertEqual(play.aspect_environment('32:9'),{'PUNISHER_WIDESCREEN':'32:9','RECOMP_DISPLAY_ASPECT':'32:9'})
 
     def test_saved_render_scale(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -402,6 +431,41 @@ class PlayLauncher(unittest.TestCase):
             self.assertFalse(report['seeded'])
             self.assertIsNone(report['fixture'])
             self.assertNotIn('fixture_unchanged', report)
+
+    def test_saved_recomp_options_reach_the_next_start(self):
+        # Options > Recomp Options / F1 write settings.ini; the next start applies it.
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            exe = root/'build/native/RelWithDebInfo/punisher_probe.exe'
+            exe.parent.mkdir(parents=True)
+            shutil.copy2(SCRIPTS.parent/'build/native/RelWithDebInfo/test_crash_dump.exe', exe)
+            xbe = root/'private/extracted/default.xbe'; xbe.parent.mkdir(parents=True)
+            xbe.write_bytes(b'synthetic launcher fixture, not a game')
+            ini = root/'private/play/settings.ini'; ini.parent.mkdir(parents=True)
+            def check(*flags):
+                out = io.StringIO()
+                with mock.patch.object(play, 'ROOT', root), \
+                     mock.patch.object(play, 'FIXTURE', root/'private/benchmarks/absent_fixture'), \
+                     mock.patch.object(play, 'EXPECTED_XBE', play.digest(xbe)), \
+                     mock.patch.object(play, 'widescreen_capability', lambda receipt: True), \
+                     mock.patch.object(sys, 'argv', ['play_native.py', '--check', '--legacy-audio', *flags]), \
+                     contextlib.redirect_stdout(out):
+                    play.main()
+                return json.loads(out.getvalue()[out.getvalue().index('{'):])['settings']
+            ini.write_text('uncensored=0\nwidescreen=0\nfps_cap=120\n')
+            saved = check()
+            self.assertEqual(saved['PUNISHER_ENV_KILL_COLOR'], '0')
+            self.assertEqual(saved['PUNISHER_ASSET_OVERLAY'], '0')
+            self.assertEqual(saved['PUNISHER_FRAME_CAP'], '120')
+            self.assertNotIn('PUNISHER_WIDESCREEN', saved)
+            self.assertEqual(saved['PUNISHER_SETTINGS'], str(ini))
+            ini.write_text('widescreen=3\n')
+            self.assertEqual((check()['PUNISHER_WIDESCREEN'],check()['RECOMP_DISPLAY_ASPECT']),('32:9','32:9'))
+            self.assertEqual(check('--aspect','21:9')['RECOMP_DISPLAY_ASPECT'],'64:27')
+            self.assertNotIn('PUNISHER_WIDESCREEN',check('--aspect-4x3'))
+            ini.write_text('uncensored=1\n')
+            self.assertEqual(check()['PUNISHER_ENV_KILL_COLOR'], '1')
+            self.assertEqual(check('--retail')['PUNISHER_ENV_KILL_COLOR'], '0')   # the flag still wins
 
     def test_failed_build_preserves_exact_executable_and_verified_symbols(self):
         with tempfile.TemporaryDirectory() as folder:

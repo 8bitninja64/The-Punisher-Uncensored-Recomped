@@ -54,6 +54,32 @@ int main(void)
     put_f(m, 0x00BA7B9Cu, (720.0f / 480.0f) * 0.75f);
     CHECK(punisher_widescreen_apply(m, PUNISHER_WIDESCREEN_ON) == 1);
     CHECK(get_f(m, 0x00BA7B9Cu) == (720.0f / 480.0f) * 0.5625f);
+
+    /* Ultrawide (issue #3): parsed, converted from 4:3 or another mode of this
+     * hook, and back to 4:3; a foreign value is still never touched. */
+    CHECK(punisher_widescreen_mode("16:9") == PUNISHER_WIDESCREEN_ON);
+    CHECK(punisher_widescreen_mode("21:9") == PUNISHER_WIDESCREEN_21_9);
+    CHECK(punisher_widescreen_mode("32:9") == PUNISHER_WIDESCREEN_32_9);
+    CHECK(punisher_widescreen_mode("2") == PUNISHER_WIDESCREEN_INVALID);
+    CHECK(strcmp(punisher_widescreen_display_aspect(PUNISHER_WIDESCREEN_OFF), "") == 0);
+    CHECK(strcmp(punisher_widescreen_display_aspect(PUNISHER_WIDESCREEN_ON), "16:9") == 0);
+    CHECK(strcmp(punisher_widescreen_display_aspect(PUNISHER_WIDESCREEN_21_9), "64:27") == 0);
+    CHECK(strcmp(punisher_widescreen_display_aspect(PUNISHER_WIDESCREEN_32_9), "32:9") == 0);
+    put_i(m, 0x00D43B58u, 640); put_i(m, 0x00D43B5Cu, 480);
+    put_f(m, 0x00BA7B9Cu, four_three);
+    CHECK(punisher_widescreen_apply(m, PUNISHER_WIDESCREEN_32_9) == 1);
+    CHECK(get_f(m, 0x00BA7B9Cu) == (640.0f / 480.0f) * (9.0f / 32.0f));
+    CHECK(punisher_widescreen_apply(m, PUNISHER_WIDESCREEN_32_9) == 0);
+    CHECK(punisher_widescreen_apply(m, PUNISHER_WIDESCREEN_21_9) == 1);
+    CHECK(get_f(m, 0x00BA7B9Cu) == (640.0f / 480.0f) * (27.0f / 64.0f));
+    CHECK(punisher_widescreen_apply(m, PUNISHER_WIDESCREEN_ON) == 1);
+    CHECK(get_f(m, 0x00BA7B9Cu) == wide);
+    CHECK(punisher_widescreen_apply(m, PUNISHER_WIDESCREEN_32_9) == 1);
+    CHECK(punisher_widescreen_apply(m, PUNISHER_WIDESCREEN_OFF) == 1);
+    CHECK(get_f(m, 0x00BA7B9Cu) == four_three);
+    put_f(m, 0x00BA7B9Cu, 0.9f);
+    CHECK(punisher_widescreen_apply(m, PUNISHER_WIDESCREEN_32_9) == 0);
+    CHECK(punisher_widescreen_apply(m, 7) == 0);
     free(m);
     printf("widescreen hook: %d failures\n", failures);
     return failures != 0;
