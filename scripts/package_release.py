@@ -21,6 +21,7 @@ import argparse
 import hashlib
 import io
 import os
+import re
 import json
 import shutil
 import subprocess
@@ -44,6 +45,10 @@ AUDIO_FILES = ['punisher_gp_jit.dll', 'punisher_gp_jit.dll.build.json']
 FORBIDDEN_SUFFIXES = {'.iso', '.xbe', '.xbx', '.vpp', '.xiso'}
 FORBIDDEN_NAMES = {'punisher_game.dll', 'punisher_game.pdb', 'punisher_game.dll.build.json',
                    'punisher_game.so', 'recomp_dispatch.c', 'recomp_funcs.h', 'recomp_stubs_unresolved.c'}
+# Translated code is written as numbered units (recomp_0000.c ...), never under the project's own
+# source folders; a hand-written recomp_*.c there (src/ui/recomp_settings.c) is project code.
+GENERATED_C = re.compile(r'recomp_\d+\.c')
+SOURCE_DIRS = {'external', 'src', 'tests'}
 
 LAUNCHER_CMD = r'''@echo off
 rem The Punisher: start the game. The first start builds the game code from your disc.
@@ -79,7 +84,8 @@ def guard(stage):
             continue
         rel = path.relative_to(stage)
         if rel.parts[0] == 'private' or path.suffix.lower() in FORBIDDEN_SUFFIXES or path.name in FORBIDDEN_NAMES \
-                or (path.name.startswith('recomp_') and path.suffix == '.c' and rel.parts[0] != 'external'):
+                or GENERATED_C.fullmatch(path.name) \
+                or (path.name.startswith('recomp_') and path.suffix == '.c' and rel.parts[0] not in SOURCE_DIRS):
             problems.append(str(rel))
             continue
         with path.open('rb') as f:
