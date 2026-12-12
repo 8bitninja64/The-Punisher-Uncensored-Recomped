@@ -58,6 +58,8 @@ extern void sub_000C2280(void);       /* the refresh's tail */
 #define RO_OPT_HEIGHT       0x00C16850u   /* Options list widget + 0x38: height (clips rows) */
 #define RO_OPT_ROW_HEIGHT   0x00C16874u   /* Options list widget + 0x5C */
 #define RO_OPT_BG_HEIGHT    0x00393B98u   /* "op_menu_bg" widget + 0x38: height (reset from the layout each entry) */
+#define RO_LIST_HEIGHT      0x38u         /* in a list widget: height (clips rows) ... */
+#define RO_LIST_ROW_HEIGHT  0x5Cu         /* ... and the height of one row */
 #define RO_VALUE_WIDTH      0x8Cu         /* room for "(1X RESTART)"; ends at the paper's edge */
 #define RO_GS_SELECTED      0x00C161F8u   /* label list widget + 0x60 */
 #define RO_GS_PROMPT_A      0x00C163F4u   /* "A ..." prompt slot in use */
@@ -69,6 +71,7 @@ extern void sub_000C2280(void);       /* the refresh's tail */
 #define RO_SOUND_SELECT     0x00443F90u
 #define RO_SOUND_BACK       0x00443F8Cu
 #define RO_MODEL_COUNT      0x14u
+#define RO_MODEL_ENABLED    0x30u         /* one byte per row; the game's has seven */
 #define RO_MODEL_ITEMS      0x24u
 #define RO_ACTION_SELECT    0x11u
 #define RO_ACTION_BACK      0x12u
@@ -77,10 +80,11 @@ extern void sub_000C2280(void);       /* the refresh's tail */
 
 /* Rows of our two pages. A row is a setting, or an action. */
 enum { RO_ROW_CHEATS = 100, RO_ROW_UNLOCK, RO_ROW_RESTORE };
-typedef struct { int n, values; int row[7]; } RoPage;
+#define RO_MAX_ROWS 8
+typedef struct { int n, values; int row[RO_MAX_ROWS]; } RoPage;
 static const RoPage ro_pages[2] = {
-    {7, 5, {RECOMP_SET_UNCENSORED, RECOMP_SET_WIDESCREEN, RECOMP_SET_FULLSCREEN, RECOMP_SET_FRAME_RATE,
-            RECOMP_SET_RENDER_SCALE, RO_ROW_CHEATS, RO_ROW_RESTORE}},
+    {8, 6, {RECOMP_SET_UNCENSORED, RECOMP_SET_WIDESCREEN, RECOMP_SET_FULLSCREEN, RECOMP_SET_FRAME_RATE,
+            RECOMP_SET_RENDER_SCALE, RECOMP_SET_SURROUND, RO_ROW_CHEATS, RO_ROW_RESTORE}},
     {5, 4, {RECOMP_SET_CHEAT_INVULNERABLE, RECOMP_SET_CHEAT_SLAUGHTER, RECOMP_SET_CHEAT_ENV_KILLS,
             RECOMP_SET_CHEAT_AMMO, RO_ROW_UNLOCK}},
 };
@@ -88,10 +92,11 @@ static const RoPage ro_pages[2] = {
 /* One guest block: text buffers, their string slots (char*), and the item
  * arrays (char**) the list models point at. */
 #define RO_TEXT 64u
-enum { RO_T_TITLE, RO_T_ENTRY, RO_T_LABEL0, RO_T_VALUE0 = RO_T_LABEL0 + 7, RO_T_COUNT = RO_T_VALUE0 + 7 };
-static uint32_t ro_block, ro_text, ro_slots, ro_opt_items, ro_label_items, ro_value_items, ro_scratch;
+enum { RO_T_TITLE, RO_T_ENTRY, RO_T_LABEL0, RO_T_VALUE0 = RO_T_LABEL0 + RO_MAX_ROWS,
+       RO_T_COUNT = RO_T_VALUE0 + RO_MAX_ROWS };
+static uint32_t ro_block, ro_text, ro_slots, ro_opt_items, ro_label_items, ro_value_items, ro_enabled_rows, ro_scratch;
 static int ro_enabled = -1, ro_active, ro_page;
-static uint32_t ro_saved_title, ro_saved_labels[2], ro_saved_values[2], ro_saved_width;
+static uint32_t ro_saved_title, ro_saved_labels[2], ro_saved_values[2], ro_saved_width, ro_saved_height[2], ro_saved_enabled;
 static int ro_saved;
 
 static int ro_on(void)
@@ -101,8 +106,8 @@ static int ro_on(void)
         ro_enabled = !(v && *v == '0');
     }
     if (ro_enabled && !ro_block) {
-        /* text, slots, 5 + 7 + 7 items, profile scratch (0x400) */
-        uint32_t size = RO_T_COUNT * RO_TEXT + RO_T_COUNT * 4u + (5u + 7u + 7u) * 4u + 0x400u;
+        /* text, slots, 5 + 8 + 8 items, profile scratch (0x400) */
+        uint32_t size = RO_T_COUNT * RO_TEXT + RO_T_COUNT * 4u + (5u + 2u * RO_MAX_ROWS) * 4u + RO_MAX_ROWS + 0x400u;
         ro_block = xbox_HeapAlloc(size, 16);
         if (!ro_block) {
             fprintf(stderr, "[RECOMP OPTIONS] no guest memory; menu entry disabled\n");
@@ -114,8 +119,10 @@ static int ro_on(void)
         ro_slots = ro_text + RO_T_COUNT * RO_TEXT;
         ro_opt_items = ro_slots + RO_T_COUNT * 4u;
         ro_label_items = ro_opt_items + 5u * 4u;
-        ro_value_items = ro_label_items + 7u * 4u;
-        ro_scratch = (ro_value_items + 7u * 4u + 15u) & ~15u;
+        ro_value_items = ro_label_items + RO_MAX_ROWS * 4u;
+        ro_enabled_rows = ro_value_items + RO_MAX_ROWS * 4u;
+        memset((void *)XBOX_PTR(ro_enabled_rows), 1, RO_MAX_ROWS);
+        ro_scratch = (ro_enabled_rows + RO_MAX_ROWS + 15u) & ~15u;
         for (int i = 0; i < RO_T_COUNT; ++i)
             MEM32(ro_slots + i * 4u) = ro_text + i * RO_TEXT;
     }
@@ -268,6 +275,9 @@ static void ro_leave(void)
     MEM32(RO_GS_VALUES + RO_MODEL_COUNT) = ro_saved_values[0];
     MEM32(RO_GS_VALUES + RO_MODEL_ITEMS) = ro_saved_values[1];
     MEM32(RO_GS_VALUE_WIDTH) = ro_saved_width;
+    MEM32(RO_GS_LABELS + RO_MODEL_ENABLED) = ro_saved_enabled;
+    MEM32(RO_GS_LABEL_LIST + RO_LIST_HEIGHT) = ro_saved_height[0];
+    MEM32(RO_GS_VALUE_LIST + RO_LIST_HEIGHT) = ro_saved_height[1];
     ro_saved = 0;
     if (ro_active)
         fprintf(stderr, "[RECOMP OPTIONS] closed\n");
@@ -345,11 +355,20 @@ void sub_000BB960(void)
         ro_saved_values[0] = MEM32(RO_GS_VALUES + RO_MODEL_COUNT);
         ro_saved_values[1] = MEM32(RO_GS_VALUES + RO_MODEL_ITEMS);
         ro_saved_width = MEM32(RO_GS_VALUE_WIDTH);
+        ro_saved_enabled = MEM32(RO_GS_LABELS + RO_MODEL_ENABLED);
+        ro_saved_height[0] = MEM32(RO_GS_LABEL_LIST + RO_LIST_HEIGHT);
+        ro_saved_height[1] = MEM32(RO_GS_VALUE_LIST + RO_LIST_HEIGHT);
         ro_saved = 1;
     }
     MEM8(RO_GS_ROW0_ENABLED) = 1;      /* our first row is no difficulty; the screen's enter sets it again */
+    MEM32(RO_GS_LABELS + RO_MODEL_ENABLED) = ro_enabled_rows;
     if (MEM32(RO_GS_VALUE_WIDTH) < RO_VALUE_WIDTH)
         MEM32(RO_GS_VALUE_WIDTH) = RO_VALUE_WIDTH;
+    for (int i = 0; i < 2; ++i) {      /* room for one row more than the game's seven */
+        uint32_t list = i ? RO_GS_VALUE_LIST : RO_GS_LABEL_LIST, row = MEM32(list + RO_LIST_ROW_HEIGHT);
+        if (row - 1u < 64u && MEM32(list + RO_LIST_HEIGHT) < RO_MAX_ROWS * row)
+            MEM32(list + RO_LIST_HEIGHT) = RO_MAX_ROWS * row;
+    }
     ro_show_page(0, 1, 0);             /* select row 0: in-game the list skipped it while it was off */
 }
 
@@ -400,7 +419,7 @@ void sub_000BB350(void)
     if (ro_pressed(pad, RO_ACTION_BACK)) {
         if (ro_page) {                  /* Cheats -> Recomp Options */
             ro_sound(RO_SOUND_BACK);
-            ro_show_page(0, 1, 5);      /* back on the Cheats row */
+            ro_show_page(0, 1, 6);      /* back on the Cheats row */
             g_esp += 4;
             return;
         }

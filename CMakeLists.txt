@@ -190,6 +190,9 @@ add_test(NAME cheats COMMAND test_cheats)
 add_executable(test_widescreen tests/test_widescreen.c src/patches/widescreen/widescreen.c)
 target_include_directories(test_widescreen PRIVATE src)
 add_test(NAME widescreen_hook COMMAND test_widescreen)
+add_executable(test_ultrawide tests/test_ultrawide.c)
+target_include_directories(test_ultrawide PRIVATE src)
+add_test(NAME ultrawide_math COMMAND test_ultrawide)
 add_executable(test_texture_pack tests/test_texture_pack.cpp)
 target_include_directories(test_texture_pack PRIVATE src)
 target_compile_features(test_texture_pack PRIVATE cxx_std_17)
@@ -429,6 +432,7 @@ if(PUNISHER_GAME_MODULE)
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/module_split/gen_runtime_glue.py" ${RUNTIME_SCAN}
             "${CMAKE_CURRENT_SOURCE_DIR}/src/patches/shared_hooks.inc"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/patches/recomp_options.inc"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/patches/ultrawide.inc"
     VERBATIM)
   if(PUNISHER_HAVE_GAME_CODE)
     add_dependencies(punisher_probe punisher_game)

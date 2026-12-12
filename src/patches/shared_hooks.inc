@@ -241,3 +241,6 @@ void sub_00194970_enter(void)
 
 /* Options > Recomp Options: the recomp settings in the game's own menu. */
 #include "recomp_options.inc"
+
+/* 21:9 and 32:9: field of view and interface shape. */
+#include "ultrawide.inc"

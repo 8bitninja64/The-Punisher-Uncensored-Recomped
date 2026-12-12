@@ -183,6 +183,10 @@ add_test(NAME recomp_settings COMMAND test_recomp_settings "${CMAKE_CURRENT_BINA
 add_executable(test_texture_pack "${ROOT}/tests/test_texture_pack.cpp")
 target_include_directories(test_texture_pack PRIVATE "${ROOT}/src")
 add_test(NAME texture_pack COMMAND test_texture_pack)
+add_executable(test_ultrawide "${ROOT}/tests/test_ultrawide.c")
+target_include_directories(test_ultrawide PRIVATE "${ROOT}/src")
+target_link_libraries(test_ultrawide PRIVATE m)
+add_test(NAME ultrawide_math COMMAND test_ultrawide)
 add_test(NAME vpp_pack COMMAND "${Python3_EXECUTABLE}" "${ROOT}/tests/test_vpp_pack.py" WORKING_DIRECTORY "${ROOT}")
 add_executable(test_dsp_conditional "${ROOT}/tests/test_dsp_conditional.c")
 target_link_libraries(test_dsp_conditional PRIVATE punisher_dsp_core m)
@@ -332,6 +336,7 @@ if(PUNISHER_GAME_MODULE)
     DEPENDS "${ROOT}/tools/module_split/gen_runtime_glue.py" ${RUNTIME_SCAN}
             "${ROOT}/src/patches/shared_hooks.inc" "${ROOT}/src/patches/fixup_throttle.inc"
             "${ROOT}/src/patches/recomp_options.inc"
+            "${ROOT}/src/patches/ultrawide.inc"
     VERBATIM)
   if(PUNISHER_HAVE_GAME_CODE)
     add_dependencies(punisher_linux punisher_game)

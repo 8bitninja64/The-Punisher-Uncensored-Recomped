@@ -247,6 +247,18 @@ def aspect_environment(aspect):
             '32:9': {'PUNISHER_WIDESCREEN': '32:9', 'RECOMP_DISPLAY_ASPECT': '32:9'}}[aspect]
 
 
+def surround_environment(args, settings_file):
+    """5.1 sound (docs/SURROUND.md): the game is told the console is set to Dolby
+    Digital surround and its six channels go to the speakers. --surround/--stereo,
+    else surround=1 in the settings file. Needs the audio DSP (not --legacy-audio)."""
+    wanted = getattr(args, 'surround', None)
+    if wanted is None:
+        wanted = saved_switch(settings_file, 'surround') is True
+    if not wanted or getattr(args, 'legacy_audio', False):
+        return {}
+    return {'RECOMP_AUDIO_SURROUND': '1'}
+
+
 def texture_pack_environment(dump=False):
     """HD texture packs (docs/TEXTURE_PACKS.md): replacements are read from
     mods/textures in the game folder; --dump-textures writes the game's
@@ -427,6 +439,8 @@ def main():
     parser.add_argument('--single-submit', action='store_true', help='Rollback: D3D11 submission on the decode thread instead of its own thread')
     parser.add_argument('--render-scale', type=int, choices=(1, 2, 3, 4), default=None, help='Internal resolution multiple (2 = 1280x960, 3 = 1920x1440, 4 = 2560x1920); needs the GPU frame hand-off. Default: the F1 menu choice saved in the profile, else 1')
     parser.add_argument('--cpu-present', action='store_true', help='Rollback: copy each frame through guest memory instead of the GPU frame hand-off')
+    parser.add_argument('--surround', action='store_true', default=None, help='5.1 surround sound (default: the saved Recomp Options choice, else stereo)')
+    parser.add_argument('--stereo', dest='surround', action='store_false', help='Stereo sound')
     parser.add_argument('--aspect-4x3', action='store_true', help='Original 4:3 picture instead of the default native 16:9 widescreen')
     parser.add_argument('--aspect', choices=ASPECTS, help='Aspect ratio (default: the saved choice, else 16:9); 21:9 and 32:9 are ultrawide')
     parser.add_argument('--sync-fence', action='store_true', help='Rollback: drain at every software method and signal the method-5 fence immediately (async releases stay on)')
@@ -515,6 +529,7 @@ def main():
     elif args.aspect is None:
         args.aspect = saved_aspect(settings_file) or '16:9'
     env.update(uncensor_environment(args.retail))
+    env.update(surround_environment(args, settings_file))
     if not args.no_raw_program and raw_program_capability(receipt):
         env['PUNISHER_RAW_PROGRAM'] = '1'
     if not args.sync_semaphore and async_semaphore_capability(receipt):

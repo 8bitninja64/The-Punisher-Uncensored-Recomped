@@ -87,6 +87,10 @@ int main(int argc, char **argv)
     CHECK(!getenv("RECOMP_DISPLAY_ASPECT") || !*getenv("RECOMP_DISPLAY_ASPECT"));
     CHECK(recomp_setting_step(RECOMP_SET_RENDER_SCALE, -1, "test") == 0);
     CHECK(recomp_setting_needs_restart(RECOMP_SET_RENDER_SCALE));
+    /* Surround (issue #4): off without a key, saved for the next start. */
+    CHECK(recomp_setting_get(RECOMP_SET_SURROUND) == 0 && !recomp_setting_needs_restart(RECOMP_SET_SURROUND));
+    CHECK(recomp_setting_step(RECOMP_SET_SURROUND, 1, "test") == 1);
+    CHECK(recomp_setting_needs_restart(RECOMP_SET_SURROUND));
     CHECK(recomp_setting_set(RECOMP_SET_CHEAT_AMMO, 1, "test") == 1 && g_cheat[3] == 1);
     CHECK(recomp_setting_set(RECOMP_SET_CHEAT_AMMO, 1, "test") == 0);   /* unchanged */
     CHECK(recomp_setting_set(RECOMP_SET_FRAME_RATE, 3, "test") == 0);  /* out of range */
@@ -97,6 +101,7 @@ int main(int argc, char **argv)
     CHECK(strstr(text, "widescreen=0\n") != NULL);
     CHECK(strstr(text, "fps_cap=0\n") != NULL);
     CHECK(strstr(text, "render_scale=1\n") != NULL);
+    CHECK(strstr(text, "surround=1\n") != NULL);
     CHECK(strstr(text, "cheat") == NULL);
 
     /* Uncensored on in a run started retail: blood tables need a restart. */
@@ -112,7 +117,7 @@ int main(int argc, char **argv)
     CHECK(recomp_setting_get(RECOMP_SET_RENDER_SCALE) == 0 && g_cheat[3] == 0);
     read_file(text, sizeof text);
     CHECK(strstr(text, "uncensored=1\n") && strstr(text, "widescreen=1\n") && strstr(text, "fps_cap=60\n")
-          && strstr(text, "render_scale=1\n"));
+          && strstr(text, "render_scale=1\n") && strstr(text, "surround=0\n"));
 
     /* Fullscreen: another thread asks, the window thread carries it out once. */
     recomp_settings_note_fullscreen(0, 1);

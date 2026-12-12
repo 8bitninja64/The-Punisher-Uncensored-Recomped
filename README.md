@@ -60,7 +60,7 @@ The game, its saves and the built module stay inside the unpacked folder.
 **RecompLauncher:** the release carries a `recomplauncher.json`, so
 [RecompLauncher](https://recomplauncher.com) can set the game up for you: pick your disc image,
 it is checked against the Redump USA dump, the game is built from it without a window, and Play
-starts it. Its settings page has Uncensored, aspect ratio, internal resolution and frame rate.
+starts it. Its settings page has Uncensored, aspect ratio, internal resolution, frame rate and surround sound.
 See [docs/RECOMPLAUNCHER.md](docs/RECOMPLAUNCHER.md).
 
 Making the packages: on Windows, run `python scripts/package_release.py` after building

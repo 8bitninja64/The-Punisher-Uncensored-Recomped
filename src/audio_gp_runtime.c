@@ -6,6 +6,8 @@
 #include "audio_gp_trace.h"
 #include "audio_gp_memory.h"
 #include "fpconv.h"
+#include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #ifndef _WIN32
@@ -164,18 +166,41 @@ void punisher_apu_gp_idle(MCPXAPUState *d) {
     if(!punisher_apu_gp_enabled(d))return;
     int32_t input[1024]={0},output[1024];execute(d,input,output,1);
 }
+/* PUNISHER_GP_BINS=1: level of every mix bin before and after the DSP, about
+   every second, and the correlation of each left/right pair (0-1, 4-5, 6-7, 8-9). Shows which speakers the game is really feeding. */
+static void log_bins(const int32_t *input,const int32_t *output,int result) {
+    static int enabled=-1;static unsigned frames;static double before[32],after[32],pair[2][5];
+    if(enabled<0){const char *e=getenv("PUNISHER_GP_BINS");enabled=e&&!strcmp(e,"1");}
+    if(!enabled||result!=1)return;
+    for(unsigned b=0;b<32;++b)for(unsigned i=0;i<32;++i){
+        double x=(int32_t)((uint32_t)input[b*32+i]<<8)/2147483648.0,y=(int32_t)((uint32_t)output[b*32+i]<<8)/2147483648.0;
+        before[b]+=x*x;after[b]+=y*y;
+    }
+    for(unsigned k=0;k<2;++k){const int32_t *v=k?output:input;for(unsigned p=0;p<5;++p)for(unsigned i=0;i<32;++i)
+        pair[k][p]+=(int32_t)((uint32_t)v[p*64+i]<<8)/2147483648.0*((int32_t)((uint32_t)v[p*64+32+i]<<8)/2147483648.0);}
+    if(++frames<1500)return;
+    fprintf(stderr,"[PUNISHER-GP] bins rms x1e4, in/out:");
+    for(unsigned b=0;b<32;++b)fprintf(stderr," %u:%.0f/%.0f",b,1e4*sqrt(before[b]/(frames*32.0)),1e4*sqrt(after[b]/(frames*32.0)));
+    fprintf(stderr," corr in/out");
+    for(unsigned p=0;p<5;++p)if(p!=1)fprintf(stderr," %u-%u:%.2f/%.2f",p*2,p*2+1,pair[0][p]/(sqrt(before[p*2]*before[p*2+1])+1e-12),pair[1][p]/(sqrt(after[p*2]*after[p*2+1])+1e-12));
+    fprintf(stderr,"\n");
+    memset(pair,0,sizeof(pair));frames=0;memset(before,0,sizeof(before));memset(after,0,sizeof(after));
+}
 int punisher_apu_gp_frame(MCPXAPUState *d,float mixbins[32][32]) {
     if(!punisher_apu_gp_enabled(d))return 0;
     int32_t input[1024],output[1024];
     trace_record(d->project_gp_state,GP_TRACE_FLOAT_INPUT,0,0,mixbins,4096);
     for(unsigned b=0;b<32;++b)for(unsigned i=0;i<32;++i)input[b*32+i]=(int32_t)float_to_24b(mixbins[b][i]);
     int result=execute(d,input,output,0);
+    log_bins(input,output,result);
     int offset=(d->ep_frame_div%8)*32;
     if(d->monitor.point!=MCPX_APU_DEBUG_MON_VP)for(unsigned i=0;i<32;++i){
         /* GP monitoring follows xemu: the processed front pair, not a second
            sum of all bins (which would duplicate intermediate effect inputs). */
         d->monitor.frame_buf[offset+i][0]=result==1?(int16_t)((uint32_t)output[i]>>8):0;
         d->monitor.frame_buf[offset+i][1]=result==1?(int16_t)((uint32_t)output[32+i]>>8):0;
+        /* Bins 2-5: centre, LFE, back left, back right. */
+        for(unsigned c=0;c<4;++c)d->monitor.surround_buf[offset+i][c]=result==1?(int16_t)((uint32_t)output[(2+c)*32+i]>>8):0;
     }
     GpRuntime *state=d->project_gp_state;
     g_dbg.gp.cycles=state->api->cycles(state->gp);g_dbg.ep.cycles=0;return 1;

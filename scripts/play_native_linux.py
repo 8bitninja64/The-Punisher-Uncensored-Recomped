@@ -30,7 +30,7 @@ import sys
 
 from benchmark_checkpoint import ROOT, FIXTURE, EXPECTED_XBE, digest, inventory
 from play_native import (ASPECTS, RUNPB_RETURN_ENV, aspect_environment, saved_aspect, saved_fps_cap,
-                         saved_render_scale, saved_switch, seed_saves, texture_pack_environment,
+                         saved_render_scale, saved_switch, seed_saves, surround_environment, texture_pack_environment,
                          uncensor_environment)
 
 EXE = ROOT / 'build/linux/punisher_linux'
@@ -188,6 +188,8 @@ def main():
     parser.add_argument('--iso', type=Path, help='Your disc image, for the first start (the game module is built from it once)')
     parser.add_argument('--prepare', action='store_true', help='Setup step for RecompLauncher: build the game from --iso without a window, print progress lines, then exit')
     parser.add_argument('--scale', type=int, choices=(1, 2, 3), default=1)
+    parser.add_argument('--surround', action='store_true', default=None, help='5.1 surround sound (default: the saved Recomp Options choice, else stereo)')
+    parser.add_argument('--stereo', dest='surround', action='store_false', help='Stereo sound')
     parser.add_argument('--retail', action='store_true', help='Play the censored retail presentation (uncensored is the default)')
     parser.add_argument('--fresh', action='store_true', help='Start a new profile from an empty save directory')
     parser.add_argument('--software', action='store_true', help='Render with the CPU NV2A executor')
@@ -270,6 +272,7 @@ def main():
     if not args.aspect_4x3 and args.aspect is None:
         args.aspect = saved_aspect(profile / 'settings.ini') or '16:9'
     env.update(uncensor_environment(args.retail))
+    env.update(surround_environment(args, profile / 'settings.ini'))
     if getattr(args, 'fps_cap', None) is None:   # as Windows: the F1 menu's saved choice, else 60
         args.fps_cap = saved_fps_cap(profile / 'settings.ini')
     env.update(game_defaults(args))

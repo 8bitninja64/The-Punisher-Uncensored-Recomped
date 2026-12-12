@@ -184,6 +184,18 @@ class PlayLauncher(unittest.TestCase):
             path.write_text('render_scale=9\n')
             self.assertEqual(play.saved_render_scale(path),1)
 
+    def test_surround(self):
+        import argparse
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'settings.ini';args=argparse.Namespace
+            self.assertEqual(play.surround_environment(args(surround=None),path),{})
+            path.write_text('surround=1\n')
+            on={'RECOMP_AUDIO_SURROUND':'1'}
+            self.assertEqual(play.surround_environment(args(surround=None),path),on)
+            self.assertEqual(play.surround_environment(args(surround=False),path),{})
+            self.assertEqual(play.surround_environment(args(surround=True),Path(folder)/'none'),on)
+            self.assertEqual(play.surround_environment(args(surround=True,legacy_audio=True),path),{})
+
     def test_ps_spec_requires_current_sources(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);names=['src/renderer/ps_spec.h','src/renderer/nv2a.hlsl','src/renderer/d3d11_renderer.cpp']

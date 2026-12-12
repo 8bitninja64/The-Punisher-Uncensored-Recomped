@@ -229,6 +229,15 @@ void draw_game()
     ImGui::TextWrapped("Full-colour kills at once; restored blood from the next level load.");
     if (!punisher_asset_overlay_installed())
         note("Blood tables not built (run scripts/setup_from_iso.py).");
+    ImGui::Spacing();
+    if (recomp_setting_available(RECOMP_SET_SURROUND)) {
+        bool surround = recomp_setting_get(RECOMP_SET_SURROUND) != 0;
+        if (ImGui::Checkbox("5.1 surround sound", &surround))
+            recomp_setting_set(RECOMP_SET_SURROUND, surround ? 1 : 0, kWho);
+        if (recomp_setting_needs_restart(RECOMP_SET_SURROUND))
+            ImGui::TextColored(kBone, "Applies the next time the game starts.");
+        note("The game's own Dolby Digital mix, sent to 5.1 or 7.1 speakers; on stereo it is mixed down.");
+    }
 }
 
 void draw_display(uint32_t w, uint32_t h, const F1MenuPlatform &platform)
@@ -244,7 +253,8 @@ void draw_display(uint32_t w, uint32_t h, const F1MenuPlatform &platform)
         if (ImGui::RadioButton(aspects[i], aspect == i) && aspect != i)
             recomp_setting_set(RECOMP_SET_WIDESCREEN, i, kWho);
     if (aspect >= 2)
-        note("Ultrawide: the HUD and menus are stretched; Render Scale 3x or 4x keeps the picture sharp.");
+        note("Ultrawide: a wider view, with the HUD and menus in their original shape in the middle. "
+             "Render Scale 3x or 4x keeps the picture sharp.");
     if (platform.toggle_fullscreen && ImGui::Button("Toggle fullscreen  (F11)"))
         platform.toggle_fullscreen();
     ImGui::TextDisabled("Window %u x %u", w, h);

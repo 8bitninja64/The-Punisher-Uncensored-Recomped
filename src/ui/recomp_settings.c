@@ -32,13 +32,15 @@ static void unlock(void) { RS_STORE(&s_lock, 0); }
 static const int kCaps[3] = {60, 120, 0};
 
 /* settings.ini keys; -1 = absent. */
-typedef struct { int scale, fps, uncensored, widescreen; } Ini;
+typedef struct { int scale, fps, uncensored, widescreen, surround; } Ini;
 
 static int s_ready;
 static Ini read_ini(void);
 static int s_uncensored;          /* what the F1 menu and the page show */
 static int s_scale_now = 1;       /* PUNISHER_RENDER_SCALE at start */
 static int s_scale_saved;         /* settings.ini render_scale (0 = none) */
+static int s_surround_now;        /* RECOMP_AUDIO_SURROUND at start */
+static int s_surround_saved;      /* what the player chose, for the next start */
 static int s_fps_cap;             /* limit in force, 0 = uncapped */
 static volatile long s_full_request;
 static volatile long s_full_on, s_full_supported = -1;   /* -1: not reported yet */
@@ -58,6 +60,9 @@ static void init(void)
     {
         Ini saved = read_ini();
         s_scale_saved = saved.scale > 0 ? saved.scale : 0;
+        v = getenv("RECOMP_AUDIO_SURROUND");
+        s_surround_now = v && !strcmp(v, "1");
+        s_surround_saved = saved.surround >= 0 ? saved.surround : s_surround_now;
     }
     s_ready = 1;
 }
@@ -70,7 +75,7 @@ static const char *ini_path(void)
 
 static Ini read_ini(void)
 {
-    Ini s = {-1, -1, -1, -1};
+    Ini s = {-1, -1, -1, -1, -1};
     const char *path = ini_path();
     FILE *f = path ? fopen(path, "r") : NULL;
     char line[160];
@@ -82,6 +87,7 @@ static Ini read_ini(void)
         else if (sscanf(line, "fps_cap=%d", &v) == 1 && v >= 0 && v <= 1000) s.fps = v;
         else if (sscanf(line, "uncensored=%d", &v) == 1 && (v == 0 || v == 1)) s.uncensored = v;
         else if (sscanf(line, "widescreen=%d", &v) == 1 && v >= 0 && v < PUNISHER_WIDESCREEN_MODES) s.widescreen = v;
+        else if (sscanf(line, "surround=%d", &v) == 1 && (v == 0 || v == 1)) s.surround = v;
     }
     fclose(f);
     return s;
@@ -98,6 +104,7 @@ static int write_ini(const Ini *s)
     if (s->widescreen >= 0) fprintf(f, "widescreen=%d\n", s->widescreen);
     if (s->fps >= 0) fprintf(f, "fps_cap=%d\n", s->fps);
     if (s->scale > 0) fprintf(f, "render_scale=%d\n", s->scale);
+    if (s->surround >= 0) fprintf(f, "surround=%d\n", s->surround);
     return fclose(f) == 0;
 }
 
@@ -110,6 +117,7 @@ static void save_key(int which, int value)
     case 1: s.widescreen = value; break;
     case 2: s.fps = value; break;
     case 3: s.scale = value; break;
+    case 4: s.surround = value; break;
     }
     write_ini(&s);
 }
@@ -123,7 +131,7 @@ static void log_change(const char *who, const char *what, const char *value)
 const char *recomp_setting_label(int id)
 {
     static const char *const labels[RECOMP_SET_COUNT] = {
-        "Uncensored", "Aspect Ratio", "Fullscreen", "Frame Rate", "Render Scale",
+        "Uncensored", "Aspect Ratio", "Fullscreen", "Frame Rate", "Render Scale", "Surround Sound",
         "Invulnerable", "Infinite Slaughter Mode", "Unlimited Environment Kills", "Unlimited Ammo"};
     return id >= 0 && id < RECOMP_SET_COUNT ? labels[id] : "";
 }
@@ -152,6 +160,7 @@ int recomp_setting_get(int id)
     case RECOMP_SET_FULLSCREEN: return RS_LOAD(&s_full_on) != 0;
     case RECOMP_SET_FRAME_RATE: return fps_index(s_fps_cap);
     case RECOMP_SET_RENDER_SCALE: return (s_scale_saved ? s_scale_saved : s_scale_now) - 1;
+    case RECOMP_SET_SURROUND: return s_surround_saved;
     case RECOMP_SET_CHEAT_INVULNERABLE: return punisher_cheat_get(PUNISHER_CHEAT_INVULNERABLE) != 0;
     case RECOMP_SET_CHEAT_SLAUGHTER: return punisher_cheat_get(PUNISHER_CHEAT_SLAUGHTER) != 0;
     case RECOMP_SET_CHEAT_ENV_KILLS: return punisher_cheat_get(PUNISHER_CHEAT_ENV_ACTIONS) != 0;
@@ -177,7 +186,7 @@ const char *recomp_setting_value_text(int id, int value)
 int recomp_setting_available(int id)
 {
     init();
-    if (id == RECOMP_SET_RENDER_SCALE)
+    if (id == RECOMP_SET_RENDER_SCALE || id == RECOMP_SET_SURROUND)   /* both need a place to be saved */
         return ini_path() != NULL;
     if (id == RECOMP_SET_FULLSCREEN)
         return RS_LOAD(&s_full_supported) != 0;
@@ -191,6 +200,8 @@ int recomp_setting_needs_restart(int id)
      * colour changes now, the blood tables (asset overlay) at the next start. */
     if (id == RECOMP_SET_UNCENSORED)
         return s_uncensored && !punisher_asset_overlay_installed();
+    if (id == RECOMP_SET_SURROUND)
+        return s_surround_saved != s_surround_now;
     return id == RECOMP_SET_RENDER_SCALE && s_scale_saved && s_scale_saved != s_scale_now;
 }
 
@@ -260,6 +271,11 @@ int recomp_setting_set(int id, int value, const char *who)
         log_change(who, "render scale", text);
         break;
     }
+    case RECOMP_SET_SURROUND:   /* the game sets up its sound once, at start */
+        s_surround_saved = value;
+        save_key(4, value);
+        log_change(who, "surround sound", value ? "on (next start)" : "off (next start)");
+        break;
     default: {
         static const int cheat[4] = {PUNISHER_CHEAT_INVULNERABLE, PUNISHER_CHEAT_SLAUGHTER,
                                      PUNISHER_CHEAT_ENV_ACTIONS, PUNISHER_CHEAT_AMMO};
@@ -291,6 +307,8 @@ void recomp_settings_restore_defaults(const char *who)
     recomp_setting_set(RECOMP_SET_FRAME_RATE, 0, who);
     if (recomp_setting_available(RECOMP_SET_RENDER_SCALE))
         recomp_setting_set(RECOMP_SET_RENDER_SCALE, 0, who);
+    if (recomp_setting_available(RECOMP_SET_SURROUND))
+        recomp_setting_set(RECOMP_SET_SURROUND, 0, who);
     for (id = RECOMP_SET_CHEAT_INVULNERABLE; id <= RECOMP_SET_CHEAT_AMMO; ++id)
         recomp_setting_set(id, 0, who);
     log_change(who, "defaults", "restored");

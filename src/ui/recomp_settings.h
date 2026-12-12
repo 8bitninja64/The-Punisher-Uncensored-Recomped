@@ -9,7 +9,7 @@
  * Every change applies at once where the game allows it and is saved to the
  * play profile's settings.ini (PUNISHER_SETTINGS), which the launchers read
  * at start (scripts/play_native.py, scripts/play_native_linux.py):
- *   uncensored=0|1  widescreen=0..3 (4:3, 16:9, 21:9, 32:9)  fps_cap=N  render_scale=1..4
+ *   uncensored=0|1  widescreen=0..3 (4:3, 16:9, 21:9, 32:9)  fps_cap=N  render_scale=1..4  surround=0|1
  * Render scale needs a restart (the renderer's targets are sized at start).
  * Fullscreen is the window's state; the cheats are off at every start.
  *
@@ -28,6 +28,7 @@ enum RecompSetting {
     RECOMP_SET_FULLSCREEN,      /* 0 window, 1 fullscreen */
     RECOMP_SET_FRAME_RATE,      /* 0 60 fps, 1 120 fps, 2 uncapped */
     RECOMP_SET_RENDER_SCALE,    /* 0..3 = 1x..4x (next start) */
+    RECOMP_SET_SURROUND,        /* 0 stereo, 1 5.1 (next start) */
     RECOMP_SET_CHEAT_INVULNERABLE,
     RECOMP_SET_CHEAT_SLAUGHTER,
     RECOMP_SET_CHEAT_ENV_KILLS,
@@ -46,9 +47,9 @@ int recomp_setting_set(int id, int value, const char *who);
 int recomp_setting_step(int id, int dir, const char *who);
 /* Whether the platform supports it (render scale and fullscreen may not). */
 int recomp_setting_available(int id);
-/* 1 when the saved value differs from what is running (render scale). */
+/* 1 when the saved value differs from what is running (render scale, surround). */
 int recomp_setting_needs_restart(int id);
-/* Defaults: uncensored, 16:9, 60 fps, 1x, cheats off (fullscreen unchanged). */
+/* Defaults: uncensored, 16:9, 60 fps, 1x, stereo, cheats off (fullscreen unchanged). */
 void recomp_settings_restore_defaults(const char *who);
 
 /* Render scale running now (1..4) and the frame limit now in force (0 off). */

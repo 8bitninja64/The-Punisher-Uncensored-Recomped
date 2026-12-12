@@ -38,7 +38,7 @@ class LauncherParity(unittest.TestCase):
             self.skipTest('Windows launcher --check unavailable: ' + check.stderr.strip()[-200:])
         windows = json.loads(check.stdout)['settings']
         import play_native_linux as lin
-        from play_native import saved_aspect, saved_fps_cap, saved_render_scale, saved_switch, uncensor_environment
+        from play_native import saved_aspect, saved_fps_cap, saved_render_scale, saved_switch, surround_environment, uncensor_environment
         profile = ROOT / 'private/play/raw_candidate_1097'
         if not (profile / 'saves').is_dir():
             profile = ROOT / 'private/play'
@@ -56,6 +56,7 @@ class LauncherParity(unittest.TestCase):
             linux.update(lin.renderer_defaults(flags, ROOT / 'private/play'))
             linux.update(lin.game_defaults(flags))
             linux.update(uncensor_environment(saved_switch(ini, 'uncensored') is False))
+            linux.update(surround_environment(argparse.Namespace(), ini))
         finally:
             lin.DXVK_D3D11 = saved
         keys = (set(windows) | set(linux)) - PLATFORM_ONLY

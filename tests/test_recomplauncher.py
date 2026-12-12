@@ -45,7 +45,7 @@ class Manifest(unittest.TestCase):
     def test_settings_keys_are_the_f1_menu_keys(self):
         # The keys the settings shared by the F1 menu and Options > Recomp Options write.
         menu = (ROOT / 'src/ui/recomp_settings.c').read_text(encoding='utf-8')
-        for key in ('render_scale', 'fps_cap', 'uncensored', 'widescreen'):
+        for key in ('render_scale', 'fps_cap', 'uncensored', 'widescreen', 'surround'):
             self.assertIn(f'{key}=%d', menu)
 
 

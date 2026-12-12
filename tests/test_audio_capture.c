@@ -31,6 +31,26 @@ void sub_000C3210(void) {}
 void sub_000AEA80(void) {}
 void sub_000AE9F0(void) {}
 void sub_000C2280(void) {}
+/* src/patches/ultrawide.inc: not exercised here (tests/test_ultrawide.c). */
+void sub_001722B0_gen(void) {}
+void sub_00026500_gen(void) {}
+void sub_0002B710_gen(void) {}
+void sub_0003B260_gen(void) {}
+void sub_00051A40_gen(void) {}
+void sub_00173060_gen(void) {}
+void sub_001A7C80_gen(void) {}
+void sub_00179E60_gen(void) {}
+void sub_0016FE10_gen(void) {}
+void sub_0031E940_gen(void) {}
+void sub_00174620_gen(void) {}
+void sub_000A1B80_gen(void) {}
+void sub_0009D520_gen(void) {}
+void sub_0009E1F0_gen(void) {}
+void sub_001A6A60_gen(void) {}
+void sub_00174910_gen(void) {}
+void sub_00175070_gen(void) {}
+void sub_00176150_gen(void) {}
+int punisher_widescreen_get(void) { return 0; }
 uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment) { (void)size; (void)alignment; return 0; }
 const char *recomp_setting_label(int id) { (void)id; return ""; }
 int recomp_setting_get(int id) { (void)id; return 0; }

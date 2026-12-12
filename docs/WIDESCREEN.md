@@ -93,7 +93,26 @@ for the current size, so modes change live. `RECOMP_DISPLAY_ASPECT` follows: 16:
 (2560x1080, about 3440x1440) or 32:9 (5120x1440, 3840x1080). Launchers: `--aspect
 4:3|16:9|21:9|32:9`; `--aspect-4x3` still works.
 
-Limits: the HUD and menus stretch horizontally, as with the game's own 16:9. The render
-scale is uniform, so at 32:9 horizontal detail is lower; Render Scale 3x or 4x keeps it
-sharp. A window wider than the desktop is shrunk to fit with its shape (framework patch
+### Field of view and interface (2026-12-12, GitHub issue #5)
+
+The first version only changed the aspect value. The game keeps the horizontal angle and
+derives the vertical one from it, so 32:9 showed half the height of 16:9, zoomed in, and
+the HUD and text were stretched. `src/patches/ultrawide.inc` fixes both, for 21:9 and 32:9
+only; 16:9 and 4:3 are the game's own, unchanged:
+
+- The horizontal field of view of every full-width camera is widened, so the vertical view
+  is the 16:9 one and the extra width is extra view. Culling follows; level of detail
+  keeps the 16:9 distances.
+- The HUD, menus and text keep their original 4:3 shape, in the middle of the screen.
+  Clip rectangles (lists, gauges) move with them. Full-width pictures (fades, menu
+  backgrounds, the War Zone map and its inset) still fill the screen, so they stretch.
+- At 32:9 the renderer draws twice the width for each Render Scale step (4x is
+  5120x1920), which keeps the narrower text sharp. This is set at start: after switching
+  to 32:9 in the menu it applies from the next start. `PUNISHER_RENDER_WIDE=0` turns it off.
+- `PUNISHER_ULTRAWIDE_FOV=0` and `PUNISHER_ULTRAWIDE_HUD=0` restore the old picture.
+
+Evidence ultrawide_04: menus, pause menu, Recomp Options, gameplay at 32:9 and a live
+change to 21:9. Only the Crackhouse mission was played in ultrawide.
+
+A window wider than the desktop is shrunk to fit with its shape (framework patch
 window-fit-desktop). Evidence ultrawide_02.

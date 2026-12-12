@@ -1,0 +1,15 @@
+--- a/src/video/gpu_present.c
++++ b/src/video/gpu_present.c
+@@ -272,9 +272,10 @@
+             return 0;
+         }
+         ID3D11Texture2D_GetDesc(s_shared_tex[i], &d);
+-        /* The guest frame, or an integer multiple of it (render scale). */
++        /* The guest frame, or an integer multiple of it in each direction
++         * (render scale; an ultrawide frame is rendered wider than tall). */
+         if (d.Width < s_w || d.Height < s_h || d.Width % s_w || d.Height % s_h
+-                || d.Width / s_w != d.Height / s_h || d.Format != DXGI_FORMAT_B8G8R8A8_UNORM) {
++                || d.Format != DXGI_FORMAT_B8G8R8A8_UNORM) {
+             IDXGIKeyedMutex_Release(s_shared_mutex[i]); s_shared_mutex[i] = NULL;
+             ID3D11Texture2D_Release(s_shared_tex[i]); s_shared_tex[i] = NULL;
+             return 0;

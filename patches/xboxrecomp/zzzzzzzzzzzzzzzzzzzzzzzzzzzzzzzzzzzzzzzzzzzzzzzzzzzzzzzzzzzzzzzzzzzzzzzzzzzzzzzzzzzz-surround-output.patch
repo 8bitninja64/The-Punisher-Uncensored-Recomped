@@ -1,0 +1,465 @@
+--- a/src/apu/apu_core.c
++++ b/src/apu/apu_core.c
+@@ -548,8 +548,10 @@
+     {
+         const char *wav = getenv("RECOMP_AUDIO_WAV");
+         const char *secs = getenv("RECOMP_AUDIO_WAV_SECS");
+-        if (wav && *wav)
++        if (wav && *wav) {
++            apu_wav_set_channels(xa2_surround_wanted() ? 6 : 2);
+             apu_wav_open(wav, secs ? atof(secs) : 0.0);
++        }
+     }
+ 
+     /* Try XAudio2 first (lower latency) */
+@@ -864,6 +866,53 @@
+     }
+ }
+ 
++/* Six speaker channels from the front pair and the period's surround block. */
++static void surround_interleave(int16_t out[][6], const int16_t front[][2],
++                                const int16_t rest[][4], int n)
++{
++    for (int i = 0; i < n; i++) {
++        out[i][0] = front[i][0];
++        out[i][1] = front[i][1];
++        for (int c = 0; c < 4; c++)
++            out[i][2 + c] = rest[i][c];
++    }
++}
++
++/* The LFE channel carries bass only: the title sends whole sounds to it and
++ * the console's Dolby Digital encoder kept what is below 120 Hz. The same
++ * low-pass here (two 2nd-order Butterworth sections, 48 kHz). */
++static void surround_lfe_lowpass(int16_t rest[][4], int n)
++{
++    static const double b0 = 6.100607e-5, a1 = -1.97778648, a2 = 0.97803050;
++    static double z[2][2];
++    for (int i = 0; i < n; i++) {
++        double v = rest[i][1];
++        for (int s = 0; s < 2; s++) {
++            double y = b0 * v + z[s][0];
++            z[s][0] = 2.0 * b0 * v - a1 * y + z[s][1];
++            z[s][1] = b0 * v - a2 * y;
++            v = y;
++        }
++        if (v > 32767.0)  v = 32767.0;
++        if (v < -32768.0) v = -32768.0;
++        rest[i][1] = (int16_t)v;
++    }
++}
++
++/* The same block for two speakers: centre and back at -3 dB, no LFE (the
++ * usual Dolby Digital mixdown). */
++static void surround_downmix(int16_t front[][2], const int16_t rest[][4], int n)
++{
++    for (int i = 0; i < n; i++) {
++        for (int c = 0; c < 2; c++) {
++            int32_t v = front[i][c] + ((rest[i][0] + rest[i][2 + c]) * 23170) / 32768;
++            if (v > 32767)  v = 32767;
++            if (v < -32768) v = -32768;
++            front[i][c] = (int16_t)v;
++        }
++    }
++}
++
+ /* Hand one EP period (MIXER_FRAME_SAMPLES samples) to the waveOut arm. The
+  * device buffers are larger than a period, so periods accumulate in the
+  * current buffer and it is written when full: every sample rendered is
+@@ -913,6 +962,12 @@
+ {
+     int16_t period[MIXER_FRAME_SAMPLES][2];
+     int16_t extra[MIXER_FRAME_SAMPLES][2];
++    int16_t rest[MIXER_FRAME_SAMPLES][4];
++    int16_t six[MIXER_FRAME_SAMPLES][6];
++    static int surround = -1;
++
++    if (surround < 0)
++        surround = xa2_surround_wanted();
+ 
+     if ((d->ep_frame_div + 1) % 8) {
+         return;
+@@ -922,9 +977,12 @@
+     /* The VP monitor point accumulates into frame_buf, so the next period
+      * has to start from silence. */
+     memset(d->monitor.frame_buf, 0, sizeof(d->monitor.frame_buf));
++    memcpy(rest, d->monitor.surround_buf, sizeof(rest));
++    memset(d->monitor.surround_buf, 0, sizeof(d->monitor.surround_buf));
+ 
+     if (g_audio_muted) {
+         memset(period, 0, sizeof(period));
++        memset(rest, 0, sizeof(rest));
+     } else {
+         memset(extra, 0, sizeof(extra));
+         if (g_test_tone.active) {
+@@ -943,14 +1001,24 @@
+ 
+     /* A period dropped while pacing is stalled never reaches the device,
+      * so it stays out of the dump too. */
++    if (surround) {
++        surround_lfe_lowpass(rest, MIXER_FRAME_SAMPLES);
++        surround_interleave(six, (const int16_t (*)[2])period,
++                            (const int16_t (*)[4])rest, MIXER_FRAME_SAMPLES);
++        if (!(xa2_is_active() && xa2_channels() == 6))
++            surround_downmix(period, (const int16_t (*)[4])rest, MIXER_FRAME_SAMPLES);
++    }
+     if (!(xa2_is_active() && d->pace_stalled))
+-        apu_wav_write((const int16_t *)period, MIXER_FRAME_SAMPLES);
++        apu_wav_write(surround ? (const int16_t *)six : (const int16_t *)period,
++                      MIXER_FRAME_SAMPLES);
+ 
+     if (xa2_is_active()) {
+         if (!d->pace_stalled) {
+             int q = hs_poll();
+             hs_submit(MIXER_FRAME_SAMPLES,
+-                      xa2_submit_samples((const int16_t *)period,
++                      xa2_submit_samples(surround && xa2_channels() == 6
++                                             ? (const int16_t *)six
++                                             : (const int16_t *)period,
+                                          MIXER_FRAME_SAMPLES), q);
+         }
+         return;
+--- a/src/apu/apu_sdl2.c
++++ b/src/apu/apu_sdl2.c
+@@ -27,7 +27,8 @@
+ #include <time.h>
+ 
+ #define SDLA_SAMPLE_RATE   48000
+-#define SDLA_CHANNELS      2
++#define SDLA_CHANNELS      g_channels
++static int g_channels = 2;
+ /* Device buffer size and count: the same defaults and knobs as the XAudio2
+  * backend (512 x 4: 10.7 ms per buffer, 43 ms queued at the high mark). The
+  * count is a pacing mark here, not a slot limit: SDL's queue is unbounded. */
+@@ -98,10 +99,29 @@
+         g_audio_opened = 1;
+     }
+ 
++    /* Surround: six channels if the default device has them, else a stereo
++     * mixdown. */
++    g_channels = 2;
++    if (xa2_surround_wanted()) {
++        int channels = 0;
++#if SDL_VERSION_ATLEAST(2, 24, 0)
++        SDL_AudioSpec spec;
++        char *name = NULL;
++        memset(&spec, 0, sizeof(spec));
++        if (SDL_GetDefaultAudioInfo(&name, &spec, 0) == 0)
++            channels = spec.channels;
++        SDL_free(name);
++#endif
++        if (channels >= 6)
++            g_channels = 6;
++        fprintf(stderr, "[SDL2] surround: the device has %d channels, %s\n", channels,
++                g_channels == 6 ? "5.1 output" : "mixed down to stereo");
++    }
++
+     memset(&want, 0, sizeof(want));
+     want.freq     = SDLA_SAMPLE_RATE;
+     want.format   = AUDIO_S16SYS;
+-    want.channels = SDLA_CHANNELS;
++    want.channels = (Uint8)SDLA_CHANNELS;
+     want.samples  = (Uint16)g_buf_samples;
+     want.callback = NULL;                       /* push: SDL_QueueAudio */
+ 
+@@ -131,8 +151,9 @@
+     SDL_PauseAudioDevice(g_dev, 0);
+ 
+     driver = SDL_GetCurrentAudioDriver();
+-    fprintf(stderr, "[SDL2] audio initialized: driver %s (%d Hz stereo 16-bit, %d x %d-sample buffers, %.1f ms queued max)%s\n",
+-            driver ? driver : "?", SDLA_SAMPLE_RATE, g_num_bufs, g_buf_samples,
++    fprintf(stderr, "[SDL2] audio initialized: driver %s (%d Hz %s 16-bit, %d x %d-sample buffers, %.1f ms queued max)%s\n",
++            driver ? driver : "?", SDLA_SAMPLE_RATE,
++            g_channels == 6 ? "5.1" : "stereo", g_num_bufs, g_buf_samples,
+             1000.0 * g_num_bufs * g_buf_samples / SDLA_SAMPLE_RATE,
+             driver && !strcmp(driver, "dummy") ? " [silent: no device output]" : "");
+     return 1;
+@@ -159,6 +180,11 @@
+ int xa2_is_active(void)
+ {
+     return g_initialized;
++}
++
++int xa2_channels(void)
++{
++    return g_channels;
+ }
+ 
+ /* Hand one EP period to the queue. SDL copies the samples, so the caller's
+--- a/src/apu/apu_state.h
++++ b/src/apu/apu_state.h
+@@ -528,6 +528,9 @@
+     struct {
+         McpxApuDebugMonitorPoint point;
+         int16_t frame_buf[256][2];
++        /* Centre, LFE, back left, back right of the same period. Filled only
++         * by a DSP that renders them; used with RECOMP_AUDIO_SURROUND=1. */
++        int16_t surround_buf[256][4];
+         void *stream; /* SDL_AudioStream* - stubbed */
+         int queued_bytes_low, queued_bytes_high;
+     } monitor;
+--- a/src/apu/apu_wav.c
++++ b/src/apu/apu_wav.c
+@@ -47,9 +47,16 @@
+ }
+ #endif
+ 
+-#define FRAME_BYTES (APU_WAV_CHANNELS * 2)
+-
+ static FILE    *s_fp;
++static int s_channels = APU_WAV_CHANNELS;
++#define FRAME_BYTES (s_channels * 2)
++
++void apu_wav_set_channels(int channels)
++{
++    if (!s_fp)
++        s_channels = channels == APU_WAV_CHANNELS_MAX ? channels : APU_WAV_CHANNELS;
++}
++
+ static uint64_t s_frames;        /* sample frames written */
+ static uint64_t s_cap;           /* 0 = uncapped */
+ static uint64_t s_next_refresh;  /* s_frames at which the header is rewritten */
+@@ -74,10 +81,10 @@
+     memcpy(h + 8, "WAVEfmt ", 8);
+     put_le32(h + 16, 16);
+     h[20] = 1; h[21] = 0;                                   /* PCM        */
+-    h[22] = APU_WAV_CHANNELS; h[23] = 0;
++    h[22] = (uint8_t)s_channels; h[23] = 0;
+     put_le32(h + 24, APU_WAV_RATE);
+-    put_le32(h + 28, APU_WAV_RATE * FRAME_BYTES);
+-    h[32] = FRAME_BYTES; h[33] = 0;                         /* block align */
++    put_le32(h + 28, (uint32_t)(APU_WAV_RATE * FRAME_BYTES));
++    h[32] = (uint8_t)FRAME_BYTES; h[33] = 0;                         /* block align */
+     h[34] = 16; h[35] = 0;                                  /* bits        */
+     memcpy(h + 36, "data", 4);
+     put_le32(h + 40, data);
+@@ -153,8 +160,8 @@
+             s_next_refresh = APU_WAV_RATE;
+             write_header();
+             ok = 1;
+-            fprintf(stderr, "[AUDIO-WAV] writing %s (48000 Hz s16 stereo%s)\n",
+-                    path, s_cap ? ", capped" : "");
++            fprintf(stderr, "[AUDIO-WAV] writing %s (48000 Hz s16 %s%s)\n",
++                    path, s_channels == 6 ? "5.1" : "stereo", s_cap ? ", capped" : "");
+         } else {
+             fprintf(stderr, "[AUDIO-WAV] cannot open %s\n", path);
+         }
+@@ -172,7 +179,7 @@
+ 
+ void apu_wav_write(const int16_t *samples, int count)
+ {
+-    uint8_t buf[1024 * FRAME_BYTES];
++    uint8_t buf[1024 * APU_WAV_CHANNELS_MAX * 2];
+ 
+     if (!s_fp || !samples || count <= 0)        /* unlocked fast path */
+         return;
+@@ -182,13 +189,13 @@
+         if (s_cap && s_frames + (uint64_t)n > s_cap)
+             n = (int)(s_cap - s_frames);
+         /* Little-endian on disk whatever the host. */
+-        for (i = 0; i < n * APU_WAV_CHANNELS; i++) {
++        for (i = 0; i < n * s_channels; i++) {
+             buf[2 * i]     = (uint8_t)samples[i];
+             buf[2 * i + 1] = (uint8_t)((uint16_t)samples[i] >> 8);
+         }
+-        fwrite(buf, FRAME_BYTES, (size_t)n, s_fp);
++        fwrite(buf, (size_t)FRAME_BYTES, (size_t)n, s_fp);
+         s_frames += (uint64_t)n;
+-        samples += n * APU_WAV_CHANNELS;
++        samples += n * s_channels;
+         count -= n;
+         if (s_cap && s_frames >= s_cap) {
+             close_locked();
+--- a/src/apu/apu_wav.h
++++ b/src/apu/apu_wav.h
+@@ -24,13 +24,19 @@
+ 
+ #define APU_WAV_RATE     48000
+ #define APU_WAV_CHANNELS 2
++#define APU_WAV_CHANNELS_MAX 6
++
++/* Channels of the next file and of what apu_wav_write takes: 2 (default), or
++ * 6 with surround on -- then the file holds the six speaker channels even if
++ * the device gets a stereo mixdown of them. Call before apu_wav_open. */
++void apu_wav_set_channels(int channels);
+ 
+ /* Start a dump at `path`. max_secs > 0 caps it (the file is closed once that
+  * much audio is written); <= 0 is uncapped. Returns 1 on success. A second
+  * open while one is active is refused (returns 0). */
+ int  apu_wav_open(const char *path, double max_secs);
+ 
+-/* Append `count` stereo sample frames (interleaved L/R). No-op when closed. */
++/* Append `count` sample frames (interleaved). No-op when closed. */
+ void apu_wav_write(const int16_t *samples, int count);
+ 
+ /* Finalise the header and close. Safe to call more than once and from any
+--- a/src/apu/apu_xaudio2.c
++++ b/src/apu/apu_xaudio2.c
+@@ -24,7 +24,8 @@
+ #pragma comment(lib, "ole32.lib")
+ 
+ #define XA2_SAMPLE_RATE   48000
+-#define XA2_CHANNELS      2
++#define XA2_CHANNELS      g_xa2_channels
++#define XA2_CHANNELS_MAX  6
+ /* Device buffer size and count. Defaults 512 x 4 (10.7 ms each, 43 ms
+  * worst case queued); RECOMP_AUDIO_BUF_SAMPLES and RECOMP_AUDIO_BUF_COUNT
+  * override them at xa2_init, clamped to the static storage below. */
+@@ -35,6 +36,7 @@
+ #define XA2_NUM_BUFS_MIN        2
+ #define XA2_NUM_BUFS_MAX        8
+ 
++static int g_xa2_channels    = 2;
+ static int g_xa2_buf_samples = XA2_BUF_SAMPLES_DEFAULT;
+ static int g_xa2_num_bufs    = XA2_NUM_BUFS_DEFAULT;
+ #define XA2_BUF_SAMPLES g_xa2_buf_samples
+@@ -59,7 +61,7 @@
+  * XA2_NUM_BUFS slots the staging buffer was the oldest queued one, and
+  * filling it overwrote audio the device had not played yet. */
+ #define XA2_RING (XA2_NUM_BUFS + 1)
+-static int16_t                 g_xa2_bufs[XA2_NUM_BUFS_MAX + 1][XA2_BUF_SAMPLES_MAX][2];
++static int16_t                 g_xa2_bufs[XA2_NUM_BUFS_MAX + 1][XA2_BUF_SAMPLES_MAX * XA2_CHANNELS_MAX];
+ static int                     g_xa2_next_buf = 0;
+ static int                     g_xa2_fill = 0;  /* samples staged in bufs[next_buf] */
+ static unsigned  g_xa2_underruns;
+@@ -95,8 +97,27 @@
+         goto fail;
+     }
+ 
+-    hr = IXAudio2_CreateMasteringVoice(g_xa2, &g_xa2_master,
+-        XA2_CHANNELS, XA2_SAMPLE_RATE, 0, NULL, NULL, 0);
++    /* Surround: open the device with its own channel count. Six channels go
++     * to a device that has at least six; the rest get a stereo mixdown. */
++    g_xa2_channels = 2;
++    if (xa2_surround_wanted()) {
++        hr = IXAudio2_CreateMasteringVoice(g_xa2, &g_xa2_master,
++            XAUDIO2_DEFAULT_CHANNELS, XA2_SAMPLE_RATE, 0, NULL, NULL, 0);
++        if (SUCCEEDED(hr)) {
++            XAUDIO2_VOICE_DETAILS details;
++            g_xa2_master->lpVtbl->GetVoiceDetails(g_xa2_master, &details);
++            if (details.InputChannels >= 6)
++                g_xa2_channels = 6;
++            fprintf(stderr, "[XA2] surround: the device has %u channels, %s\n",
++                    details.InputChannels,
++                    g_xa2_channels == 6 ? "5.1 output" : "mixed down to stereo");
++        } else {
++            g_xa2_master = NULL;
++        }
++    }
++    if (!g_xa2_master)
++        hr = IXAudio2_CreateMasteringVoice(g_xa2, &g_xa2_master,
++            XA2_CHANNELS, XA2_SAMPLE_RATE, 0, NULL, NULL, 0);
+     if (FAILED(hr)) {
+         fprintf(stderr, "[XA2] CreateMasteringVoice failed: 0x%08lX\n", hr);
+         goto fail;
+@@ -128,8 +149,9 @@
+     g_xa2_initialized = 1;
+     g_xa2_frames_written = 0;
+ 
+-    fprintf(stderr, "[XA2] XAudio2 initialized (%d Hz stereo 16-bit, %d x %d-sample buffers, %.1f ms queued max)\n",
+-            XA2_SAMPLE_RATE, XA2_NUM_BUFS, XA2_BUF_SAMPLES,
++    fprintf(stderr, "[XA2] XAudio2 initialized (%d Hz %s 16-bit, %d x %d-sample buffers, %.1f ms queued max)\n",
++            XA2_SAMPLE_RATE, XA2_CHANNELS == 6 ? "5.1" : "stereo",
++            XA2_NUM_BUFS, XA2_BUF_SAMPLES,
+             1000.0 * XA2_NUM_BUFS * XA2_BUF_SAMPLES / XA2_SAMPLE_RATE);
+     return 1;
+ 
+@@ -165,6 +187,11 @@
+ int xa2_is_active(void)
+ {
+     return g_xa2_initialized;
++}
++
++int xa2_channels(void)
++{
++    return g_xa2_channels;
+ }
+ 
+ /* Hand mixed samples to XAudio2. Called from the APU frame thread with one
+@@ -186,7 +213,7 @@
+         idx = g_xa2_next_buf;
+         n = XA2_BUF_SAMPLES - g_xa2_fill;
+         if (n > num_samples) n = num_samples;
+-        memcpy(g_xa2_bufs[idx][g_xa2_fill], samples,
++        memcpy(&g_xa2_bufs[idx][g_xa2_fill * XA2_CHANNELS], samples,
+                n * XA2_CHANNELS * sizeof(int16_t));
+         g_xa2_fill += n;
+         samples += n * XA2_CHANNELS;
+--- a/src/apu/apu_xaudio2.h
++++ b/src/apu/apu_xaudio2.h
+@@ -5,6 +5,7 @@
+ #define APU_XAUDIO2_H
+ 
+ #include <stdint.h>
++#include <stdlib.h>
+ 
+ /* The device backend behind these functions: XAudio2 on Windows
+  * (apu_xaudio2.c), SDL2 on POSIX hosts (apu_sdl2.c). Same contract. */
+@@ -23,7 +24,20 @@
+ /* Returns 1 if XAudio2 is active. */
+ int xa2_is_active(void);
+ 
+-/* Submit interleaved stereo 16-bit samples. Returns 1 if accepted. */
++/* RECOMP_AUDIO_SURROUND=1: the title is told the console is set to surround
++ * with Dolby Digital, and the device is opened with six channels if it has
++ * them. */
++static inline int xa2_surround_wanted(void)
++{
++    const char *e = getenv("RECOMP_AUDIO_SURROUND");
++    return e && e[0] == '1' && !e[1];
++}
++
++/* Channels of the samples xa2_submit_samples takes: 2, or 6 (front left,
++ * front right, centre, LFE, back left, back right). Valid after xa2_init. */
++int xa2_channels(void);
++
++/* Submit interleaved 16-bit samples. Returns 1 if accepted. */
+ int xa2_submit_samples(const int16_t *samples, int num_samples);
+ 
+ /* Get the preferred buffer size in samples. */
+--- a/src/kernel/kernel_xbox.c
++++ b/src/kernel/kernel_xbox.c
+@@ -10,6 +10,7 @@
+  */
+ 
+ #include "kernel.h"
++#include <stdlib.h>
+ #include <string.h>
+ #include <time.h>
+ 
+@@ -230,9 +231,12 @@
+ 
+     case XC_AUDIO:
+         /* Stereo PCM matches the two-channel host output. 1 means mono;
+-         * advertising AC3 requires an encoded-output path. */
+-        if (ValueLength >= sizeof(ULONG)) {
+-            *(PULONG)Value = 0x00000000;
++         * advertising AC3 requires an encoded-output path, or a host that
++         * plays the DSP's six speaker channels (RECOMP_AUDIO_SURROUND=1:
++         * surround with Dolby Digital on, as set in the console dashboard). */
++        if (ValueLength >= sizeof(ULONG)) {
++            const char *surround = getenv("RECOMP_AUDIO_SURROUND");
++            *(PULONG)Value = surround && !strcmp(surround, "1") ? 0x00010002 : 0x00000000;
+             if (Type) *Type = 4; /* REG_DWORD */
+             if (ResultLength) *ResultLength = sizeof(ULONG);
+         }
+--- a/tests/apu_lifecycle/test_main.c
++++ b/tests/apu_lifecycle/test_main.c
+@@ -35,6 +35,7 @@
+ int  xa2_init(void)            { dev_inits++; dev_open = 1; return 1; }
+ void xa2_shutdown(void)        { dev_shutdowns++; dev_open = 0; }
+ int  xa2_is_active(void)       { return dev_open; }
++int  xa2_channels(void)        { return 2; }
+ int  xa2_get_buffer_size(void) { return 512; }
+ int  xa2_get_buffer_count(void) { return 4; }
+ unsigned xa2_underruns(void)   { return 0; }
+--- a/tests/apu_monitor/test_main.c
++++ b/tests/apu_monitor/test_main.c
+@@ -38,6 +38,7 @@
+ int  xa2_init(void)          { return 1; }
+ void xa2_shutdown(void)      {}
+ int  xa2_is_active(void)     { return 1; }
++int  xa2_channels(void)      { return 2; }
+ int  xa2_get_buffer_size(void) { return 512; }
+ int  xa2_get_buffer_count(void) { return 4; }
+ unsigned xa2_underruns(void) { return 0; }

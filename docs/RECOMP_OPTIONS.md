@@ -8,12 +8,13 @@ developer/debug fallback; both show and change the same values.
 | Row | Values | Applies |
 |---|---|---|
 | Uncensored | On / Off | Kill colour at once; restored blood tables from the next level load. "(ON RESTART)" when the run started without the blood overlay. |
-| Widescreen | On / Off | At once (16:9 / 4:3). |
+| Aspect Ratio | 4:3 / 16:9 / 21:9 / 32:9 | At once. |
 | Fullscreen | On / Off | At once, by the window presenter; "(N/A)" where the presenter cannot report it. Not saved (window state). |
 | Frame Rate | 60 FPS / 120 FPS / Uncapped | At the game thread's next frame. |
 | Render Scale | 1X-4X | Next start ("(2X RESTART)" until then). |
+| Surround Sound | On / Off | Next start (docs/SURROUND.md). |
 | Cheats → | subpage: Invulnerable, Infinite Slaughter Mode, Unlimited Env Kills, Unlimited Ammo, Unlock All Missions | At once; cheats are never saved. |
-| Restore Default Settings | the game's own confirm box | Uncensored, 16:9, 60 fps, 1x, cheats off. |
+| Restore Default Settings | the game's own confirm box | Uncensored, 16:9, 60 fps, 1x, stereo, cheats off. |
 
 Controls are the game's: D-pad/stick up and down, left/right or A to change a value
 (A TOGGLE), A on Cheats / Unlock / Restore (A ACCEPT), B back (Cheats → Recomp Options →
@@ -21,7 +22,7 @@ Options). Keyboard (the launcher's keyboard-as-controller map): arrows move and 
 values, Z is A, X is B, Enter is Start. Sounds are the game's.
 
 Saved values go to the profile's `settings.ini` (`uncensored=`, `widescreen=`, `fps_cap=`,
-`render_scale=`), the same file the F1 menu and RecompLauncher use. Both launchers read
+`render_scale=`, `surround=`), the same file the F1 menu and RecompLauncher use. Both launchers read
 them at start; `--retail` and `--aspect-4x3` on the command line still win.
 `PUNISHER_RECOMP_OPTIONS=0` leaves the game's menu untouched.
 

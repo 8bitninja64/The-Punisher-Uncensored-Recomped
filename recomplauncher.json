@@ -50,7 +50,7 @@
     {
       "id": "widescreen",
       "label": "Aspect Ratio",
-      "help": "16:9 uses the game's own widescreen view; 21:9 and 32:9 widen it for ultrawide screens (the HUD is stretched). 4:3 is the original picture.",
+      "help": "16:9 uses the game's own widescreen view; 21:9 and 32:9 show a wider view on ultrawide screens. 4:3 is the original picture.",
       "group": "Video",
       "choices": [
         { "label": "16:9", "set": { "widescreen": "1" } },
@@ -84,6 +84,17 @@
         { "label": "Uncapped", "set": { "fps_cap": "0" } }
       ],
       "defaults": { "fps_cap": "60" }
+    },
+    {
+      "id": "surround",
+      "label": "Surround Sound",
+      "help": "The game's own Dolby Digital 5.1 mix for 5.1 or 7.1 speakers. With stereo speakers it is mixed down.",
+      "group": "Audio",
+      "choices": [
+        { "label": "Off (stereo)", "set": { "surround": "0" } },
+        { "label": "5.1", "set": { "surround": "1" } }
+      ],
+      "defaults": { "surround": "0" }
     }
   ],
   "saves": ["{install}/private/play/saves", "{install}/private/play/settings.ini"],

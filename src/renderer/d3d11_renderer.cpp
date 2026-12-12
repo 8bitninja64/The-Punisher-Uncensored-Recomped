@@ -120,12 +120,14 @@ bool gpu_present_handoff=false;
 // times the guest resolution. Guest-visible results are unchanged in kind:
 // CPU-visible pixels are the NxN box average, occlusion counts are divided by
 // N*N, and CPU-written target content is upscaled point-sampled.
-UINT render_scale=1;
+// At 32:9 the frame is rendered twice as wide again (render_scale_x): the
+// guest's 640 columns cover twice the width they do at 16:9.
+UINT render_scale=1,render_scale_x=1;
 const char blit_shader[]=R"BLIT(
 // Render-scale resampling (PUNISHER_RENDER_SCALE). Full-target passes.
 Texture2DArray<float4> blit_source : register(t0);
 SamplerState blit_point : register(s0);
-cbuffer BlitConstants : register(b0) { int4 blit_params; }; // x: scale
+cbuffer BlitConstants : register(b0) { int4 blit_params; }; // x, y: scale
 struct BlitOut { float4 position : SV_Position; float2 uv : TEXCOORD0; };
 BlitOut blit_vs(uint id : SV_VertexID) {
     float2 p = float2((id << 1) & 2, id & 2);
@@ -135,9 +137,9 @@ BlitOut blit_vs(uint id : SV_VertexID) {
 float4 blit_up(BlitOut i) : SV_Target { return blit_source.SampleLevel(blit_point, float3(i.uv, 0), 0); }
 // Downscale to native for CPU visibility: the average of the scale x scale block.
 float4 blit_down(BlitOut i) : SV_Target {
-    int s = blit_params.x; int2 base = int2(i.position.xy) * s; float4 sum = 0;
-    for (int y = 0; y < s; ++y) for (int x = 0; x < s; ++x) sum += blit_source.Load(int4(base + int2(x, y), 0, 0));
-    return sum / float(s * s);
+    int2 s = blit_params.xy; int2 base = int2(i.position.xy) * s; float4 sum = 0;
+    for (int y = 0; y < s.y; ++y) for (int x = 0; x < s.x; ++x) sum += blit_source.Load(int4(base + int2(x, y), 0, 0));
+    return sum / float(s.x * s.y);
 }
 )BLIT";
 int (*guest_event_signal)(uint32_t)=nullptr;
@@ -283,7 +285,7 @@ private:
             }
             if(job.next<job.queries.size())break;
             report_total+=job.partial;
-            uint32_t pixels=uint32_t(report_total/(uint64_t(render_scale)*render_scale));uint8_t *mem=guest(job.at);
+            uint32_t pixels=uint32_t(report_total/(uint64_t(render_scale_x)*render_scale));uint8_t *mem=guest(job.at);
             std::memcpy(mem,&job.stamp,8);std::memcpy(mem+8,&pixels,4);
             std::atomic_thread_fence(std::memory_order_release);
             *reinterpret_cast<volatile uint32_t *>(mem+12)=0;
@@ -644,7 +646,7 @@ private:
         ++submitted_work;
         size_t span=swizzled?linear.size():size_t(s.pitch)*t.height;
         submit([this,linear=std::move(linear),texture=t.texture,native=t.native,native_srv=t.native_srv,rtv=t.rtv,w=t.width,h=t.height,bpp]{
-            if(render_scale>1){context->UpdateSubresource(native.Get(),0,nullptr,linear.data(),w*bpp,0);blit(native_srv.Get(),rtv.Get(),w*render_scale,h*render_scale,false);}
+            if(render_scale_x>1){context->UpdateSubresource(native.Get(),0,nullptr,linear.data(),w*bpp,0);blit(native_srv.Get(),rtv.Get(),w*render_scale_x,h*render_scale,false);}
             else context->UpdateSubresource(texture.Get(),0,nullptr,linear.data(),w*bpp,0);});
         t.snapshot.assign(target_memory(t),target_memory(t)+span);t.host_validated=true;
     }
@@ -654,7 +656,7 @@ private:
         D3D11_BOX box{t.dirty_left,t.dirty_top,0,t.dirty_right,t.dirty_bottom,1};
         ++submitted_work;
         submit([this,box,staging=t.staging,texture=t.texture,native=t.native,srv=t.srv,native_rtv=t.native_rtv,w=t.width,h=t.height]{
-            if(render_scale>1){blit(srv.Get(),native_rtv.Get(),w,h,true);context->CopySubresourceRegion(staging.Get(),0,box.left,box.top,0,native.Get(),0,&box);}
+            if(render_scale_x>1){blit(srv.Get(),native_rtv.Get(),w,h,true);context->CopySubresourceRegion(staging.Get(),0,box.left,box.top,0,native.Get(),0,&box);}
             else context->CopySubresourceRegion(staging.Get(),0,box.left,box.top,0,texture.Get(),0,&box);});
     }
     void readback(Target &t,unsigned reason=0,bool copied=false) {
@@ -708,7 +710,7 @@ private:
         }
         if(!t.texture) {
             t.surface=s;t.width=w;t.height=h;t.format=format;exclude_texture(target_range(t));
-            D3D11_TEXTURE2D_DESC d{};d.Width=w*render_scale;d.Height=h*render_scale;d.MipLevels=1;d.ArraySize=1;
+            D3D11_TEXTURE2D_DESC d{};d.Width=w*render_scale_x;d.Height=h*render_scale;d.MipLevels=1;d.ArraySize=1;
             d.Format=format;d.SampleDesc.Count=1;d.Usage=D3D11_USAGE_DEFAULT;d.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
             checked(device->CreateTexture2D(&d,nullptr,&t.texture),"color target");
             checked(device->CreateRenderTargetView(t.texture.Get(),nullptr,&t.rtv),"color view");
@@ -716,7 +718,7 @@ private:
             srv.Texture2DArray.MipLevels=1;srv.Texture2DArray.ArraySize=1;
             checked(device->CreateShaderResourceView(t.texture.Get(),&srv,&t.srv),"target sample view");
             d.Width=w;d.Height=h;
-            if(render_scale>1) {
+            if(render_scale_x>1) {
                 checked(device->CreateTexture2D(&d,nullptr,&t.native),"native target copy");
                 checked(device->CreateRenderTargetView(t.native.Get(),nullptr,&t.native_rtv),"native target view");
                 checked(device->CreateShaderResourceView(t.native.Get(),&srv,&t.native_srv),"native target sample view");
@@ -741,7 +743,7 @@ private:
         Depth &d=depths[s.zeta_va];
         if(d.texture&&(d.width!=w||d.height!=h)){d=Depth{};}
         if(!d.texture){
-            D3D11_TEXTURE2D_DESC desc{};desc.Width=w*render_scale;desc.Height=h*render_scale;desc.MipLevels=1;desc.ArraySize=1;
+            D3D11_TEXTURE2D_DESC desc{};desc.Width=w*render_scale_x;desc.Height=h*render_scale;desc.MipLevels=1;desc.ArraySize=1;
             desc.Format=DXGI_FORMAT_D24_UNORM_S8_UINT;desc.SampleDesc.Count=1;desc.BindFlags=D3D11_BIND_DEPTH_STENCIL;
             checked(device->CreateTexture2D(&desc,nullptr,&d.texture),"depth target");
             checked(device->CreateDepthStencilView(d.texture.Get(),nullptr,&d.view),"depth view");
@@ -1396,7 +1398,7 @@ public:
         if(!gpu_timestamps.init(device.Get(),context.Get(),std::getenv("PUNISHER_GPU_TIMESTAMPS"),
             std::getenv("PUNISHER_GPU_TIMESTAMP_TRIGGER")))stop("GPU timestamp initialization");
         if(deferred_enabled){D3D11_QUERY_DESC q{D3D11_QUERY_EVENT,0};checked(device->CreateQuery(&q,&completion),"completion query");}
-        if(render_scale>1)init_blit();
+        if(render_scale_x>1)init_blit();
         if(deferred_enabled)start_submit();
         DXGI_ADAPTER_DESC1 info{};chosen->GetDesc1(&info);
         {   // Narrow output: on Linux a wide print to stderr is dropped once narrow text was written.
@@ -1532,7 +1534,7 @@ public:
         D3D11_SAMPLER_DESC s{};s.Filter=D3D11_FILTER_MIN_MAG_MIP_POINT;s.AddressU=s.AddressV=s.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP;s.MaxLOD=D3D11_FLOAT32_MAX;
         checked(device->CreateSamplerState(&s,&blit_sampler),"blit sampler");
         D3D11_BUFFER_DESC b{};b.ByteWidth=16;b.Usage=D3D11_USAGE_DEFAULT;b.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
-        int params[4]={int(render_scale),0,0,0};D3D11_SUBRESOURCE_DATA init{params,0,0};
+        int params[4]={int(render_scale_x),int(render_scale),0,0};D3D11_SUBRESOURCE_DATA init{params,0,0};
         checked(device->CreateBuffer(&b,&init,&blit_constants),"blit constants");
         D3D11_RASTERIZER_DESC r{};r.FillMode=D3D11_FILL_SOLID;r.CullMode=D3D11_CULL_NONE;r.DepthClipEnable=TRUE;
         checked(device->CreateRasterizerState(&r,&blit_raster),"blit raster");
@@ -1631,9 +1633,9 @@ public:
         ++submitted_work;
         std::unique_ptr<DrawPacket> pk=acquire_packet();
         pk->state=p;pk->has_depth=z!=nullptr;pk->rtv=t.rtv;pk->dsv=z?z->view:nullptr;
-        pk->vp_w=float(t.width*render_scale);pk->vp_h=float(t.height*render_scale);
+        pk->vp_w=float(t.width*render_scale_x);pk->vp_h=float(t.height*render_scale);
         D3D11_RECT scissor{LONG(p.surface.clip_x),LONG(p.surface.clip_y),LONG(p.surface.clip_x+p.surface.width),LONG(p.surface.clip_y+p.surface.height)};
-        {const LONG k=LONG(render_scale);pk->scissor=D3D11_RECT{scissor.left*k,scissor.top*k,scissor.right*k,scissor.bottom*k};}
+        {const LONG kx=LONG(render_scale_x),k=LONG(render_scale);pk->scissor=D3D11_RECT{scissor.left*kx,scissor.top*k,scissor.right*kx,scissor.bottom*k};}
         pk->c=Constants{};Constants &c=pk->c;c.viewport[0]=float(t.width);c.viewport[1]=float(t.height);
         c.viewport[2]=((p.surface.format>>4)&15)==1?1.0f/65535.0f:1.0f/16777215.0f;c.viewport[3]=float(p.textured);
         if(p.use_rc){const auto &rc=p.combiner;c.control[0]=rc.control;c.control[1]=rc.final0;c.control[2]=rc.final1;c.control[3]=rc.stage_program;
@@ -2121,7 +2123,7 @@ i.v2=float4(raw.uv,0,1);uint stateBase=i.state*192;
             while((hr=context->GetData(q.Get(),&count,sizeof count,0))==S_FALSE)SwitchToThread();
             checked(hr,"occlusion result");zpass_total+=count;
         }
-        occlusion.clear();uint32_t result=uint32_t(zpass_total/(uint64_t(render_scale)*render_scale));if(reset)zpass_total=0;return result;
+        occlusion.clear();uint32_t result=uint32_t(zpass_total/(uint64_t(render_scale_x)*render_scale));if(reset)zpass_total=0;return result;
     }
     resource_alias::Range target_range(const Target &t) const {
         const bool swizzled=((t.surface.format>>8)&15)==2;
@@ -2203,7 +2205,7 @@ i.v2=float4(raw.uv,0,1);uint stateBase=i.state*192;
         if(it==targets.end()||!it->second.dirty||!it->second.texture||it->second.surface.bytes_per_pixel!=4||
            it->second.surface.pitch!=pitch||it->second.width<w||it->second.height<h||((it->second.surface.format>>8)&15)==2||
            it->second.format!=DXGI_FORMAT_B8G8R8A8_UNORM){++handoff_declined;return 0;}
-        const UINT sw=w*render_scale,sh=h*render_scale;
+        const UINT sw=w*render_scale_x,sh=h*render_scale;
         if(shared_w!=sw||shared_h!=sh) {
             for(auto &f:shared_frames)f=SharedFrame{};
             D3D11_TEXTURE2D_DESC d{};d.Width=sw;d.Height=sh;d.MipLevels=1;d.ArraySize=1;d.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -2707,8 +2709,12 @@ extern "C" void probe_renderer_init(void) {
         int value=std::atoi(scale);
         if(value<1||value>4||std::strlen(scale)!=1)stop("PUNISHER_RENDER_SCALE must be 1-4");
         render_scale=UINT(value);
-        if(render_scale>1)std::fprintf(stderr,"[D3D11] render scale %ux: targets at %ux the guest resolution\n",render_scale,render_scale);
+        render_scale_x=render_scale;
     }
+    if(const char *wide=std::getenv("PUNISHER_WIDESCREEN");wide&&!std::strcmp(wide,"32:9")&&
+       !(std::getenv("PUNISHER_RENDER_WIDE")&&std::getenv("PUNISHER_RENDER_WIDE")[0]=='0'))render_scale_x=render_scale*2;
+    if(render_scale_x>1)std::fprintf(stderr,"[D3D11] render scale %ux%u: targets at %ux the guest width and %ux its height\n",
+        render_scale_x,render_scale,render_scale_x,render_scale);
     gpu_present_handoff=std::getenv("PUNISHER_GPU_PRESENT")&&std::strcmp(std::getenv("PUNISHER_GPU_PRESENT"),"0");
     if(gpu_present_handoff)std::fputs("[GPU PRESENT] enabled: GPU-owned front buffers go to the window as shared textures\n",stderr);
 #ifndef _WIN32

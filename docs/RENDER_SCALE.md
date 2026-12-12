@@ -25,6 +25,8 @@ shows that at 16:9. It requires the GPU frame hand-off (the default D3D11 presen
   `...-scaled-handoff-frames.patch` (56z) lets the window accept an integer
   multiple of the guest frame; the aspect still comes from the guest frame.
 
+- At 32:9 the width is scaled twice as much as the height (docs/WIDESCREEN.md).
+
 Diagnostics: `PUNISHER_FRAME_DUMP` writes one hand-off frame at its rendered size.
 `benchmark_checkpoint.py --frame-dump 0` writes the first measured frame, and
 `--render-scale N` selects the scale.

@@ -79,7 +79,7 @@ void window_present_task(SDL_Window *win,const std::vector<uint8_t> &pixels,uint
             if(FAILED(device->CreateShaderResourceView(frame,nullptr,&window_frame_srv)))return;
             window_frame_texture=frame;
         }
-        source=window_frame_srv.Get();fw=shared_w/render_scale;fh=shared_h/render_scale;
+        source=window_frame_srv.Get();fw=shared_w/render_scale_x;fh=shared_h/render_scale;
     }
     // The pipeline state this touches, restored afterwards (as blit()).
     ComPtr<ID3D11VertexShader> old_vs;ComPtr<ID3D11PixelShader> old_ps;ComPtr<ID3D11GeometryShader> old_gs;
