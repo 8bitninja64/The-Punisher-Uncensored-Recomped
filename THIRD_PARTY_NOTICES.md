@@ -30,6 +30,7 @@ No release or public repository has been made.
 |---|---|---|---|
 | xboxrecomp (sp00nznet), pinned in `dependencies.json` | MIT | `external/xboxrecomp`, plus reviewed patches in `patches/xboxrecomp` | `third_party/xboxrecomp-LICENSE` |
 | xemu-derived APU/NV2A files inside xboxrecomp | LGPL-2.1-or-later | listed in `external/xboxrecomp/NOTICE` | `third_party/xemu-COPYING.LIB` |
+| Console voice filters, after xemu PR 3105 by raddad772 (HRTF taps, filters, resampler) | LGPL-2.0-or-later | framework patch `...-console-voice-filters.patch` (`apu_vp.c`, `apu_state.h`) | `third_party/xemu-COPYING.LIB` |
 | xemu GP DSP interpreter (unchanged donor files) and the GP glue | GPL-2.0-or-later | `external/xemu-reference/hw/xbox/mcpx/apu/dsp`; `src/audio_gp_*.c` | `third_party/xemu-COPYING`, `third_party/xemu-LICENSE` |
 | `src/audio_hrtf.h` (from xboxrecomp's xemu-adapted `apu_state.h`) | LGPL-2.0-or-later | `src/` | `third_party/xemu-COPYING.LIB` |
 | XboxXBERecomp shader generation (TGP482) | MIT | reused renderer code | `third_party/XboxXBERecomp-LICENSE` |

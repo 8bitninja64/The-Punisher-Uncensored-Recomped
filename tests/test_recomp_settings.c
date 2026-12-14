@@ -81,7 +81,11 @@ int main(int argc, char **argv)
     CHECK(getenv("RECOMP_DISPLAY_ASPECT") && strcmp(getenv("RECOMP_DISPLAY_ASPECT"), "32:9") == 0);
     read_file(text, sizeof text);
     CHECK(strstr(text, "widescreen=3\n") != NULL);
+    /* Issue #5: 32:9 draws twice the width, from the next start. */
+    CHECK(recomp_settings_width_now() == 1280 && recomp_settings_width_next(4) == 5120);
+    CHECK(recomp_setting_needs_restart(RECOMP_SET_RENDER_SCALE));
     CHECK(recomp_setting_step(RECOMP_SET_WIDESCREEN, -1, "test") == 2 && g_wide == 2);
+    CHECK(recomp_settings_width_next(4) == 2560 && !recomp_setting_needs_restart(RECOMP_SET_RENDER_SCALE));
     CHECK(getenv("RECOMP_DISPLAY_ASPECT") && strcmp(getenv("RECOMP_DISPLAY_ASPECT"), "64:27") == 0);
     CHECK(recomp_setting_set(RECOMP_SET_WIDESCREEN, 0, "test") == 1 && g_wide == 0);
     CHECK(!getenv("RECOMP_DISPLAY_ASPECT") || !*getenv("RECOMP_DISPLAY_ASPECT"));

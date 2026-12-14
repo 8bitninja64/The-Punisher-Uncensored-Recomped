@@ -287,22 +287,27 @@ void draw_graphics(const F1MenuPlatform &platform)
         note("Higher internal resolution is not in this platform's renderer yet.");
         return;
     }
-    static const char *const labels[] = {"1x  (640 x 480, original)", "2x  (1280 x 960)", "3x  (1920 x 1440)",
-                                         "4x  (2560 x 1920)"};
     const bool can_save = getenv("PUNISHER_SETTINGS") && *getenv("PUNISHER_SETTINGS");
     const int choice = recomp_setting_get(RECOMP_SET_RENDER_SCALE), now = recomp_settings_scale_now();
     ImGui::TextUnformatted("Internal resolution");
     if (!can_save)
         ImGui::BeginDisabled();
-    for (int i = 0; i < 4; ++i)
-        if (ImGui::RadioButton(labels[i], choice == i) && choice != i)
+    for (int i = 0; i < 4; ++i) {
+        // 32:9 is drawn twice as wide for each step.
+        const int width = recomp_settings_width_next(i + 1);
+        char label[64];
+        snprintf(label, sizeof label, "%dx  (%d x %d%s)###scale%d", i + 1, width, 480 * (i + 1),
+                 width == 640 ? ", original" : "", i);
+        if (ImGui::RadioButton(label, choice == i) && choice != i)
             recomp_setting_set(RECOMP_SET_RENDER_SCALE, i, kWho);
+    }
     if (!can_save)
         ImGui::EndDisabled();
     ImGui::Spacing();
-    ImGui::TextWrapped("Running at %dx now.", now);
+    ImGui::TextWrapped("Running at %dx now: %d x %d, scaled to the window.", now, recomp_settings_width_now(), 480 * now);
     if (recomp_setting_needs_restart(RECOMP_SET_RENDER_SCALE))
-        ImGui::TextColored(kBone, "%dx applies the next time the game starts.", choice + 1);
+        ImGui::TextColored(kBone, "%dx (%d x %d) applies the next time the game starts.", choice + 1,
+                           recomp_settings_width_next(choice + 1), 480 * (choice + 1));
     if (!can_save)
         note("Start with scripts/play_native.py to change it here (or use --render-scale).");
     note("Higher scales sharpen edges and render-to-texture effects; the HUD and game logic are unchanged.");

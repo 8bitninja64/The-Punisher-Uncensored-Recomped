@@ -17,6 +17,7 @@ static void init(HrtfFilter *f, int position, float delay, int decay) {
     hrtf_filter_init(f);
     f->buf_pos = position;
     f->itd_cur = f->itd_tar = delay;
+    f->params_set = position % 5 != 0;   /* some start as a new voice */
     for (int ch = 0; ch < 2; ++ch) {
         for (int k = 0; k < HRTF_BUFLEN; ++k) f->ch[ch].buf[k] = noise();
         for (int k = 0; k < HRTF_NUM_TAPS; ++k) {
@@ -43,7 +44,7 @@ static int verify(int broken) {
         for (int n = 0; n < HRTF_SAMPLES_PER_FRAME; ++n)
             for (int ch = 0; ch < 2; ++ch) ia[n][ch] = noise();
         memcpy(ib, ia, sizeof ia);
-        if (broken) b.ch[1].hrir_coeff_cur[HRTF_NUM_TAPS-1] = 0;
+        if (broken) b.ch[1].hrir_coeff_cur[HRTF_NUM_TAPS-1] = b.ch[1].hrir_coeff_tar[HRTF_NUM_TAPS-1] = 0;
         reference(&a, ia, inplace ? ia : oa); candidate(&b, ib, inplace ? ib : ob);
         if (memcmp(&a, &b, sizeof a) || memcmp(inplace ? ia : oa, inplace ? ib : ob, sizeof oa)) {
             fprintf(stderr, "Mismatch position=%d delay=%g inplace=%d\n", pos, delay * 0.5, inplace);

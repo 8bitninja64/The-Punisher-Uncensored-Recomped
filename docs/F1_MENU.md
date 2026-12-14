@@ -62,7 +62,7 @@ The menu now follows the Tenchu Z recomp's layout and controller handling:
   so above 120 fps it runs fast; the menu says so. Check:
   `tools/uncensor_candidate/fps_menu_check.py` (controller: 60 -> 120 -> uncapped -> 60,
   each logged by the limiter and saved; evidence fps_menu_01).
-- **Graphics: resolution.** Internal resolution 1x–4x. The choice is written to `settings.ini` in the
+- **Graphics: resolution.** Internal resolution 1x–4x, with the real sizes for the aspect ratio (twice as wide at 32:9). The choice is written to `settings.ini` in the
   play profile (`PUNISHER_SETTINGS`), and `scripts/play_native.py` applies it at the next
   start when `--render-scale` is not given (docs/RENDER_SCALE.md).
 - **Test hook.** `PUNISHER_MENU_PAD_LIVE=<file>` takes lines of `<hex XInput buttons> <ms>`,

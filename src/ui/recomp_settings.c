@@ -38,6 +38,8 @@ static int s_ready;
 static Ini read_ini(void);
 static int s_uncensored;          /* what the F1 menu and the page show */
 static int s_scale_now = 1;       /* PUNISHER_RENDER_SCALE at start */
+static int s_wide_now;            /* started at 32:9: twice the width (d3d11_renderer.cpp) */
+static int s_wide_allowed = 1;    /* PUNISHER_RENDER_WIDE=0 turns that off */
 static int s_scale_saved;         /* settings.ini render_scale (0 = none) */
 static int s_surround_now;        /* RECOMP_AUDIO_SURROUND at start */
 static int s_surround_saved;      /* what the player chose, for the next start */
@@ -55,6 +57,10 @@ static void init(void)
                                                        : punisher_asset_overlay_installed() != 0;
     v = getenv("PUNISHER_RENDER_SCALE");
     s_scale_now = v && atoi(v) >= 1 && atoi(v) <= 4 ? atoi(v) : 1;
+    v = getenv("PUNISHER_RENDER_WIDE");
+    s_wide_allowed = !(v && v[0] == '0');
+    v = getenv("PUNISHER_WIDESCREEN");
+    s_wide_now = s_wide_allowed && v && !strcmp(v, "32:9");
     v = getenv("PUNISHER_FRAME_CAP");
     s_fps_cap = v && atoi(v) >= 10 && atoi(v) <= 1000 ? atoi(v) : 0;
     {
@@ -202,7 +208,11 @@ int recomp_setting_needs_restart(int id)
         return s_uncensored && !punisher_asset_overlay_installed();
     if (id == RECOMP_SET_SURROUND)
         return s_surround_saved != s_surround_now;
-    return id == RECOMP_SET_RENDER_SCALE && s_scale_saved && s_scale_saved != s_scale_now;
+    if (id != RECOMP_SET_RENDER_SCALE)
+        return 0;
+    /* Switched to 32:9 in this run: its double width needs a start too. */
+    return (s_scale_saved && s_scale_saved != s_scale_now)
+        || (!s_wide_now && recomp_settings_width_next(1) > 640);
 }
 
 static void apply_uncensored(int on, const char *who)
@@ -315,6 +325,12 @@ void recomp_settings_restore_defaults(const char *who)
 }
 
 int recomp_settings_scale_now(void) { init(); return s_scale_now; }
+int recomp_settings_width_now(void) { init(); return 640 * s_scale_now * (s_wide_now ? 2 : 1); }
+int recomp_settings_width_next(int scale)
+{
+    init();
+    return 640 * scale * (s_wide_allowed && punisher_widescreen_get() == 3 ? 2 : 1);
+}
 int recomp_settings_fps_cap(void) { init(); return s_fps_cap; }
 
 int recomp_settings_take_fullscreen_request(void)

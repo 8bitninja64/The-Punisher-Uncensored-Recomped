@@ -110,6 +110,14 @@ only; 16:9 and 4:3 are the game's own, unchanged:
   5120x1920), which keeps the narrower text sharp. This is set at start: after switching
   to 32:9 in the menu it applies from the next start. `PUNISHER_RENDER_WIDE=0` turns it off.
 - `PUNISHER_ULTRAWIDE_FOV=0` and `PUNISHER_ULTRAWIDE_HUD=0` restore the old picture.
+- F1 > Graphics lists the real sizes (5120 x 1920 for 4x at 32:9) and the size running
+  now. After switching to 32:9 in the menu it and Recomp Options say that a restart is needed.
+
+Action camera (2026-12-14, issue #5, cam_32): checked in a grab, a choke interrogation, a
+quick kill and the window special interrogation. The close-ups are the game's: it moves the
+camera in and narrows the angle from 60 to 45 degrees for the special interrogation. The
+same paused moment at 32:9 and 16:9 has the same height and framing; 32:9 adds picture at
+both sides. Nothing was changed.
 
 Evidence ultrawide_04: menus, pause menu, Recomp Options, gameplay at 32:9 and a live
 change to 21:9. Only the Crackhouse mission was played in ultrawide.

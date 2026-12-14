@@ -1,0 +1,627 @@
+diff --git a/src/apu/apu_regs.h b/src/apu/apu_regs.h
+--- a/src/apu/apu_regs.h
++++ b/src/apu/apu_regs.h
+@@ -264,6 +264,7 @@
+ #define NV_PAVS_VOICE_CFG_MISC                           0x00000018
+ #   define NV_PAVS_VOICE_CFG_MISC_EF_RELEASERATE            (0xFFF << 0)
+ #   define NV_PAVS_VOICE_CFG_MISC_FMODE                     (3 << 16)
++#   define NV_PAVS_VOICE_CFG_MISC_PARAEQ_Q                  (7 << 18)
+ #define NV_PAVS_VOICE_CFG_HRTF_TARGET                    0x0000001C
+ #   define NV_PAVS_VOICE_CFG_HRTF_TARGET_HANDLE             0x0000FFFF
+ #define NV_PAVS_VOICE_CUR_PSL_START                      0x00000020
+diff --git a/src/apu/apu_state.h b/src/apu/apu_state.h
+--- a/src/apu/apu_state.h
++++ b/src/apu/apu_state.h
+@@ -153,7 +153,6 @@
+ typedef struct {
+     float f;
+     float q;
+-    float qnrm;
+     float h;
+     float b;
+     float l;
+@@ -165,7 +164,6 @@
+ static inline void setup_svf(sv_filter *sv, float fc, float q, int t) {
+     sv->f = fc;
+     sv->q = q;
+-    sv->qnrm = (float)sqrt(sv->q / 2.0 + 0.01);
+     switch (t) {
+     case F_LP: sv->op = &(sv->l); break;
+     case F_HP: sv->op = &(sv->h); break;
+@@ -175,11 +173,11 @@
+     }
+ }
+ 
++/* Linear, with unity passband gain at any resonance: the console does no input
++ * scaling or waveshaping (measured for xemu PR 3105). */
+ static inline float run_svf(sv_filter *sv, float in) {
+     float out;
+-    in = sv->qnrm * in;
+     for (int i = 0; i < F_R; i++) {
+-        sv->b = flush_to_zero(sv->b - sv->b * sv->b * sv->b * 0.001f);
+         sv->h = flush_to_zero(in - sv->l - sv->q * sv->b);
+         sv->b = sv->b + sv->f * sv->h;
+         sv->l = flush_to_zero(sv->l + sv->f * sv->b);
+@@ -199,7 +197,6 @@
+ #define HRTF_NUM_TAPS           31
+ #define HRTF_MAX_DELAY_SAMPLES  42
+ #define HRTF_BUFLEN             (HRTF_NUM_TAPS + HRTF_MAX_DELAY_SAMPLES)
+-#define HRTF_PARAM_SMOOTH_ALPHA 0.01f
+ 
+ typedef struct {
+     int buf_pos;
+@@ -210,6 +207,7 @@
+     } ch[2];
+     float itd_cur;
+     float itd_tar;
++    bool params_set;        /* false until the first frame: start at the target */
+ } HrtfFilter;
+ 
+ static inline void hrtf_filter_init(HrtfFilter *f) {
+@@ -227,47 +225,34 @@
+                               float itd) {
+     f->itd_tar = fmaxf(-(float)HRTF_MAX_DELAY_SAMPLES,
+                         fminf(itd, (float)HRTF_MAX_DELAY_SAMPLES));
+-    for (int ch = 0; ch < 2; ch++) {
+-        float *coeff = f->ch[ch].hrir_coeff_tar;
+-        memcpy(coeff, hrir_coeff[ch], sizeof(f->ch[ch].hrir_coeff_tar));
+-        float s = 0.0f;
+-        for (int k = 0; k < HRTF_NUM_TAPS; k++) {
+-            s += fabsf(coeff[k]);
+-        }
+-        /* Skip normalising this ear only; the other must still be copied
+-         * (xemu breaks out of the loop here, dropping the right ear). */
+-        if (s == 0.0f || s == 1.0f) continue;
+-        for (int k = 0; k < HRTF_NUM_TAPS; k++) {
+-            coeff[k] /= s;
+-        }
+-    }
+-}
+-
+-static inline float hrtf_filter_smooth_param(float cur, float tar) {
+-    return cur + HRTF_PARAM_SMOOTH_ALPHA * (tar - cur);
+-}
+-
+-static inline void hrtf_filter_step_parameters(HrtfFilter *f) {
+-    for (int ch = 0; ch < 2; ch++) {
+-        float *cc = f->ch[ch].hrir_coeff_cur;
+-        float *ct = f->ch[ch].hrir_coeff_tar;
+-        for (int k = 0; k < HRTF_NUM_TAPS; k++) {
+-            cc[k] = hrtf_filter_smooth_param(cc[k], ct[k]);
+-        }
+-    }
+-    f->itd_cur = hrtf_filter_smooth_param(f->itd_cur, f->itd_tar);
+-}
+-
++    /* Taps apply as written: the console does not normalise them. */
++    for (int ch = 0; ch < 2; ch++)
++        memcpy(f->ch[ch].hrir_coeff_tar, hrir_coeff[ch], sizeof(f->ch[ch].hrir_coeff_tar));
++}
++
++static inline void hrtf_filter_settle_parameters(HrtfFilter *f) {
++    for (int ch = 0; ch < 2; ch++)
++        memcpy(f->ch[ch].hrir_coeff_cur, f->ch[ch].hrir_coeff_tar, sizeof(f->ch[ch].hrir_coeff_cur));
++    f->itd_cur = f->itd_tar;
++}
++
++/* Taps and delay move from the last frame's to the target across one frame;
++ * a voice's first frame starts at the target. */
+ static inline void hrtf_filter_process(HrtfFilter *f,
+                                        float in[][2],
+                                        float out[][2]) {
++    if (!f->params_set) {
++        hrtf_filter_settle_parameters(f);
++        f->params_set = true;
++    }
+     for (int n = 0; n < HRTF_SAMPLES_PER_FRAME; n++) {
+-        hrtf_filter_step_parameters(f);
++        float w = n / (float)HRTF_SAMPLES_PER_FRAME;
+         for (int ch = 0; ch < 2; ch++) {
+             float *buf = f->ch[ch].buf;
+-            float *coeff = f->ch[ch].hrir_coeff_cur;
++            const float *cur = f->ch[ch].hrir_coeff_cur, *tar = f->ch[ch].hrir_coeff_tar;
+             buf[f->buf_pos] = in[n][ch];
+-            float d = f->itd_cur * (ch == 0 ? +1.0f : -1.0f);
++            float itd = f->itd_cur + (f->itd_tar - f->itd_cur) * w;
++            float d = itd * (ch == 0 ? +1.0f : -1.0f);
+             if (d < 0.0f) d = 0.0f;
+             int di = (int)d;
+             float dfrac = d - di;
+@@ -279,12 +264,13 @@
+                     int idx2 = (idx1 - 1 + HRTF_BUFLEN) % HRTF_BUFLEN;
+                     s = s * (1 - dfrac) + buf[idx2] * dfrac;
+                 }
+-                acc += coeff[k] * s;
++                acc += (cur[k] + (tar[k] - cur[k]) * w) * s;
+             }
+             out[n][ch] = acc;
+         }
+         f->buf_pos = (f->buf_pos + 1) % HRTF_BUFLEN;
+     }
++    hrtf_filter_settle_parameters(f);
+ }
+ 
+ /* ============================================================
+@@ -382,12 +368,15 @@
+     uint16_t voice;
+     float resample_buf[NUM_SAMPLES_PER_FRAME * 2];
+     SRC_STATE *resampler;
+-    /* Linear-interpolation resampler state (voice_resample): the two source
+-     * samples the output sits between, the output's position in [0,1)
+-     * between them, and whether they have been fetched yet. */
+-    float rs_last[2], rs_next[2], rs_pos;
++    /* Resampler state (voice_resample): the eight source samples around the
++     * output, which sits rs_pos past rs_hist[3]; whole units are samples
++     * still to fetch, so a new voice starts five short. */
++    float rs_hist[8][2], rs_pos;
+     int   rs_have;
+-    sv_filter svf[2];
++    sv_filter svf[2], peq[2];
++    float svf_f[2], peq_f[2];   /* last frame's frequency coefficients */
++    bool svf_set, peq_set;
++    float i3dl2[2];             /* direct and room low-pass states */
+     HrtfFilter hrtf;
+     float gain_prev[8];     /* each bin's gain at the end of the last frame */
+     bool gain_valid;
+diff --git a/src/apu/apu_vp.c b/src/apu/apu_vp.c
+--- a/src/apu/apu_vp.c
++++ b/src/apu/apu_vp.c
+@@ -74,6 +74,10 @@
+ {
+     assert(v < MCPX_HW_MAX_VOICES);
+     memset(&d->vp.filters[v].svf, 0, sizeof(d->vp.filters[v].svf));
++    memset(&d->vp.filters[v].peq, 0, sizeof(d->vp.filters[v].peq));
++    memset(&d->vp.filters[v].i3dl2, 0, sizeof(d->vp.filters[v].i3dl2));
++    d->vp.filters[v].svf_set = d->vp.filters[v].peq_set = false;
++    d->vp.filters[v].hrtf.params_set = false;
+     d->vp.filters[v].gain_valid = false;     /* a new voice starts at its level */
+     hrtf_filter_clear_history(&d->vp.filters[v].hrtf);
+     if (d->vp.filters[v].resampler) {
+@@ -92,6 +96,13 @@
+ /* ============================================================
+  * Utility functions
+  * ============================================================ */
++
++/* Filter coefficients: 2^(x / 4096), at most FFFFh / 65536. */
++static float filter_coefficient(float x)
++{
++    float c = powf(2.0f, x / 4096.0f);
++    return c < 65535.0f / 65536.0f ? c : 65535.0f / 65536.0f;
++}
+ 
+ static float clampf(float v, float mn, float mx)
+ {
+@@ -208,11 +219,23 @@
+  * HRIR coefficient setter
+  * ============================================================ */
+ 
++/* HRIR taps are sign-magnitude minifloats with a 3-bit exponent and a 4-bit
++ * mantissa, 1/2048 to 31/32. Measured on a retail console by raddad772 for
++ * xemu PR 3105: 40h passes 1/16. Read as two's complement / 128 it was 1/2,
++ * and every negative tap got a wrong size, so each 3D voice went through a
++ * scrambled filter: hollow, muffled, and opposite in phase between the ears. */
++static float hrir_tap_to_float(uint8_t tap)
++{
++    int e = (tap >> 4) & 7, m = tap & 15;
++    float v = (e ? (16 + m) << (e - 1) : m) / 2048.0f;
++    return (tap & 0x80) ? -v : v;
++}
++
+ static void set_hrir_coeff_tar(MCPXAPUState *d, int channel, int coeff_idx,
+-                               int8_t value)
++                               uint8_t value)
+ {
+     int entry = d->vp.hrtf.current_entry;
+-    d->vp.hrtf.entries[entry].hrir[channel][coeff_idx] = int8_to_float(value);
++    d->vp.hrtf.entries[entry].hrir[channel][coeff_idx] = hrir_tap_to_float(value);
+     hrtf_entry_changed(entry);
+ }
+ 
+@@ -546,10 +569,10 @@
+         if (method >= NV1BA0_PIO_SET_HRIR && method < NV1BA0_PIO_SET_HRIR_X) {
+             assert(d->vp.hrtf.current_entry < HRTF_ENTRY_COUNT);
+             slot = (method - NV1BA0_PIO_SET_HRIR) / 4;
+-            int8_t left0 = (int8_t)GET_MASK(argument, NV1BA0_PIO_SET_HRIR_LEFT0);
+-            int8_t right0 = (int8_t)GET_MASK(argument, NV1BA0_PIO_SET_HRIR_RIGHT0);
+-            int8_t left1 = (int8_t)GET_MASK(argument, NV1BA0_PIO_SET_HRIR_LEFT1);
+-            int8_t right1 = (int8_t)GET_MASK(argument, NV1BA0_PIO_SET_HRIR_RIGHT1);
++            uint8_t left0 = (uint8_t)GET_MASK(argument, NV1BA0_PIO_SET_HRIR_LEFT0);
++            uint8_t right0 = (uint8_t)GET_MASK(argument, NV1BA0_PIO_SET_HRIR_RIGHT0);
++            uint8_t left1 = (uint8_t)GET_MASK(argument, NV1BA0_PIO_SET_HRIR_LEFT1);
++            uint8_t right1 = (uint8_t)GET_MASK(argument, NV1BA0_PIO_SET_HRIR_RIGHT1);
+             int coeff_idx = slot * 2;
+             set_hrir_coeff_tar(d, 0, coeff_idx, left0);
+             set_hrir_coeff_tar(d, 1, coeff_idx, right0);
+@@ -557,8 +580,8 @@
+             set_hrir_coeff_tar(d, 1, coeff_idx + 1, right1);
+         } else if (method == NV1BA0_PIO_SET_HRIR_X) {
+             assert(d->vp.hrtf.current_entry < HRTF_ENTRY_COUNT);
+-            int8_t left30 = (int8_t)GET_MASK(argument, NV1BA0_PIO_SET_HRIR_X_LEFT30);
+-            int8_t right30 = (int8_t)GET_MASK(argument, NV1BA0_PIO_SET_HRIR_X_RIGHT30);
++            uint8_t left30 = (uint8_t)GET_MASK(argument, NV1BA0_PIO_SET_HRIR_X_LEFT30);
++            uint8_t right30 = (uint8_t)GET_MASK(argument, NV1BA0_PIO_SET_HRIR_X_RIGHT30);
+             int16_t itd = (int16_t)GET_MASK(argument, NV1BA0_PIO_SET_HRIR_X_ITD);
+             set_hrir_coeff_tar(d, 0, 30, left30);
+             set_hrir_coeff_tar(d, 1, 30, right30);
+@@ -1346,30 +1369,41 @@
+ }
+ 
+ /* ============================================================
+- * Voice resampling (linear interpolation in place of libsamplerate)
++ * Voice resampling (in place of libsamplerate, which is stubbed)
+  *
+- * libsamplerate is stubbed; voice_resample below interpolates linearly
+- * between source frames at the pitch's ratio, keeping its position and
+- * the last frame across calls in the voice's filter state.
++ * The console's kernel: 8-point Lagrange interpolation, each weight rounded
++ * to 1/65536 (measured for xemu PR 3105). The linear interpolation used here
++ * before dulled everything below 48 kHz, 22 kHz speech most. Rows are 256ths
++ * of a sample, interpolated between.
+  * ============================================================ */
++
++static float s_lagrange[257][8];
++
++static void lagrange_init(void)
++{
++    for (int r = 0; r <= 256; r++)
++        for (int k = -3; k <= 4; k++) {
++            double w = 1.0;
++            for (int j = -3; j <= 4; j++)
++                if (j != k) w *= (r / 256.0 - j) / (k - j);
++            s_lagrange[r][k + 3] = (float)(floor(w * 65536.0 + 0.5) / 65536.0);
++        }
++}
+ 
+ static int voice_resample(MCPXAPUState *d, uint16_t v, float samples[][2],
+                           int requested_num, float rate)
+ {
+-    /* Linear interpolation in place of libsamplerate. `rate` is the output
+-     * to source ratio the VP's pitch encodes (libsamplerate's src_ratio):
+-     * 1.088 for 44.1 kHz material at the 48 kHz frame rate, so
+-     * each output consumes 1/rate source samples. Fetching one source sample
+-     * per output, as the stub before did, played everything a semitone and a
+-     * half high, 8.8 % too fast -- and drained each stream buffer faster than
+-     * the title filled it, which is where the periodic dropouts came from.
++    /* `rate` is the output to source ratio the VP's pitch encodes
++     * (libsamplerate's src_ratio): 1.088 for 44.1 kHz material at the 48 kHz
++     * frame rate, so each output consumes 1/rate source samples. Fetching one
++     * source sample per output, as the stub before did, played everything a
++     * semitone and a half high, 8.8 % too fast -- and drained each stream
++     * buffer faster than the title filled it, which is where the periodic
++     * dropouts came from.
+      *
+-     * State per voice: the two source samples the output sits between
+-     * (rs_last at 0, rs_next at 1) and the output's position rs_pos in
+-     * [0,1). Source samples arrive from voice_get_samples in the voice's own
+-     * units; a shortfall (the voice ended or its stream ran dry) returns the
+-     * outputs that could be made, and a fetch failure with nothing made is
+-     * passed through as it was. */
++     * Source samples arrive from voice_get_samples in the voice's own units;
++     * a shortfall (the voice ended or its stream ran dry) returns the outputs
++     * that could be made. */
+     MCPXAPUVoiceFilter *f = &d->vp.filters[v];
+     float src[NUM_SAMPLES_PER_FRAME * 4 + 2][2];
+     const int max_src = (int)(sizeof(src) / sizeof(src[0]));
+@@ -1380,14 +1414,9 @@
+     step = 1.0f / rate;
+ 
+     if (!f->rs_have) {
+-        got = voice_get_samples(d, v, src, 2);
+-        /* A first fetch that gets one sample returns no output and drops
+-         * that sample: the next call fetches two afresh. A voice whose
+-         * stream starts one sample at a time loses its first sample. */
+-        if (got < 2) return got < 0 ? got : 0;
+-        f->rs_last[0] = src[0][0]; f->rs_last[1] = src[0][1];
+-        f->rs_next[0] = src[1][0]; f->rs_next[1] = src[1][1];
+-        f->rs_pos = 0.0f;
++        if (s_lagrange[0][3] == 0.0f) lagrange_init();
++        memset(f->rs_hist, 0, sizeof(f->rs_hist));
++        f->rs_pos = 5.0f;
+         f->rs_have = 1;
+     }
+ 
+@@ -1415,13 +1444,25 @@
+     for (in = 0, out = 0; out < requested_num; out++) {
+         while (f->rs_pos >= 1.0f) {
+             if (in >= got) goto done;
+-            f->rs_last[0] = f->rs_next[0]; f->rs_last[1] = f->rs_next[1];
+-            f->rs_next[0] = src[in][0];    f->rs_next[1] = src[in][1];
++            memmove(f->rs_hist[0], f->rs_hist[1], sizeof(f->rs_hist[0]) * 7);
++            f->rs_hist[7][0] = src[in][0]; f->rs_hist[7][1] = src[in][1];
+             in++;
+             f->rs_pos -= 1.0f;
+         }
+-        samples[out][0] = f->rs_last[0] + f->rs_pos * (f->rs_next[0] - f->rs_last[0]);
+-        samples[out][1] = f->rs_last[1] + f->rs_pos * (f->rs_next[1] - f->rs_last[1]);
++        if (f->rs_pos == 0.0f) {
++            samples[out][0] = f->rs_hist[3][0]; samples[out][1] = f->rs_hist[3][1];
++        } else {
++            float at = f->rs_pos * 256.0f;
++            int row = (int)at;
++            const float *lo = s_lagrange[row], *hi = s_lagrange[row + 1];
++            float a = at - (float)row, l = 0.0f, r = 0.0f;
++            for (int k = 0; k < 8; k++) {
++                float w = lo[k] + (hi[k] - lo[k]) * a;
++                l += w * f->rs_hist[k][0];
++                r += w * f->rs_hist[k][1];
++            }
++            samples[out][0] = l; samples[out][1] = r;
++        }
+         f->rs_pos += step;
+     }
+ done:
+@@ -1449,7 +1490,6 @@
+     bool stereo = voice_get_mask(d, v, NV_PAVS_VOICE_CFG_FMT,
+                                  NV_PAVS_VOICE_CFG_FMT_STEREO) != 0;
+     unsigned int channels = stereo ? 2 : 1;
+-    unsigned int output_channels = channels;
+     bool paused = voice_get_mask(d, v, NV_PAVS_VOICE_PAR_STATE,
+                                  NV_PAVS_VOICE_PAR_STATE_PAUSED) != 0;
+ 
+@@ -1528,6 +1568,14 @@
+                                 NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE);
+     if (!active) return;
+ 
++    /* A 3D voice plays its channel 0 alone, as a mono voice. */
++    const bool three_d = v < MCPX_HW_MAX_3D_VOICES;
++    if (three_d && stereo) {
++        for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++) samples[i][1] = samples[i][0];
++        stereo = false;
++        channels = 1;
++    }
++
+     /* Get volume bins */
+     int bin[8];
+     bin[0] = voice_get_mask(d, v, NV_PAVS_VOICE_CFG_VBIN, NV_PAVS_VOICE_CFG_VBIN_V0BIN);
+@@ -1573,46 +1621,95 @@
+ 
+     if (voice_should_mute(v)) return;
+ 
+-    /* Low-pass filter */
++    /* Filters and routes of a 3D voice as measured on a retail console for
++     * xemu PR 3105. A 3D voice without an HRTF entry filters as a 2D voice. */
+     int fmode = voice_get_mask(d, v, NV_PAVS_VOICE_CFG_MISC,
+                                NV_PAVS_VOICE_CFG_MISC_FMODE);
+-    bool lpf = false;
+-    if (v < MCPX_HW_MAX_3D_VOICES) {
+-        lpf = (fmode == 1);
++    uint16_t hrtf_handle = HRTF_NULL_HANDLE;
++    if (three_d)
++        hrtf_handle = (uint16_t)voice_get_mask(d, v, NV_PAVS_VOICE_CFG_HRTF_TARGET,
++                                               NV_PAVS_VOICE_CFG_HRTF_TARGET_HANDLE);
++    const bool spatial = three_d && hrtf_handle != HRTF_NULL_HANDLE;
++    bool lpf, peq;
++    if (spatial) {
++        /* 1: DLS2 + I3DL2, 2: ParaEQ + I3DL2, 3: I3DL2 */
++        lpf = fmode == 1;
++        peq = fmode == 2;
+     } else {
++        /* 1: DLS2, 2: ParaEQ, 3: both (mono) or neither (stereo) */
+         lpf = stereo ? (fmode == 1) : (fmode & 1) != 0;
+-    }
++        peq = stereo ? (fmode == 2) : fmode >= 2;
++    }
++    /* The filter envelope bends both filters' frequencies. */
++    int8_t fc_scale = (int8_t)voice_get_mask(d, v, NV_PAVS_VOICE_CFG_ENV1,
++                                             NV_PAVS_VOICE_CFG_ENV1_EF_FCSCALE);
++    float fc_bend = fc_scale * 256.0f * ef_value;
++    MCPXAPUVoiceFilter *vf = &d->vp.filters[v];
+     if (lpf) {
+         for (int ch = 0; ch < 2; ch++) {
+-            int16_t fc = (int16_t)voice_get_mask(
+-                d, v, NV_PAVS_VOICE_TAR_FCA + (ch % channels) * 4,
+-                NV_PAVS_VOICE_TAR_FCA_FC0);
+-            float fc_f = clampf(powf(2, fc / 4096.0f), 0.003906f, 1.0f);
+-            uint16_t q = (uint16_t)voice_get_mask(
+-                d, v, NV_PAVS_VOICE_TAR_FCA + (ch % channels) * 4,
+-                NV_PAVS_VOICE_TAR_FCA_FC1);
+-            float q_f = clampf(q / (1.0f * 0x8000), 0.079407f, 1.0f);
+-            sv_filter *filter = &d->vp.filters[v].svf[ch];
+-            setup_svf(filter, fc_f, q_f, F_LP);
++            uint32_t c = voice_get_mask(d, v, NV_PAVS_VOICE_TAR_FCA + (ch % channels) * 4,
++                                        0xFFFFFFFF);
++            float f1 = filter_coefficient((int16_t)(c & 0xFFFF) + fc_bend);
++            float f0 = vf->svf_set ? vf->svf_f[ch] : f1;
++            vf->svf_f[ch] = f1;
++            setup_svf(&vf->svf[ch], f1, (c >> 16) / 32768.0f, F_LP);
+             for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++) {
+-                samples[i][ch] = run_svf(filter, samples[i][ch]);
+-                samples[i][ch] = fminf(fmaxf(samples[i][ch], -1.0f), 1.0f);
++                vf->svf[ch].f = f0 + (f1 - f0) * (i / 32.0f);
++                samples[i][ch] = run_svf(&vf->svf[ch], samples[i][ch]);
+             }
+         }
+     }
+-
+-    /* HRTF processing for 3D voices. RECOMP_APU_HRTF=0 turns it off: it is
+-     * on by default (xemu's), and so far checked on one title. */
++    vf->svf_set = lpf;
++
++    /* ParaEQ: the same filter as a peaking EQ, y = x + G * q * band. Its word
++     * is FCB on mono 2D voices, FCA on 3D voices, one each on stereo ones. */
++    if (peq) {
++        float q = ldexpf(1.0f, -(int)voice_get_mask(d, v, NV_PAVS_VOICE_CFG_MISC,
++                                                    NV_PAVS_VOICE_CFG_MISC_PARAEQ_Q));
++        for (int ch = 0; ch < 2; ch++) {
++            uint32_t c = voice_get_mask(d, v, spatial ? NV_PAVS_VOICE_TAR_FCA :
++                                        stereo ? NV_PAVS_VOICE_TAR_FCA + ch * 4 :
++                                                 NV_PAVS_VOICE_TAR_FCB, 0xFFFFFFFF);
++            float f1 = filter_coefficient((int16_t)(c & 0xFFFF) + fc_bend);
++            float f0 = vf->peq_set ? vf->peq_f[ch] : f1;
++            float g = (int16_t)(c >> 16) / 8192.0f * q;
++            vf->peq_f[ch] = f1;
++            setup_svf(&vf->peq[ch], f1, q, F_BP);
++            for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++) {
++                vf->peq[ch].f = f0 + (f1 - f0) * (i / 32.0f);
++                samples[i][ch] += g * run_svf(&vf->peq[ch], samples[i][ch]);
++            }
++        }
++    }
++    vf->peq_set = peq;
++
++    /* I3DL2 (occlusion, obstruction): one-pole low-passes, FCB's low half on
++     * the direct routes and its high half on the room routes 5 and 7. */
++    float room[NUM_SAMPLES_PER_FRAME];
++    const bool i3dl2 = spatial && fmode != 0;
++    if (i3dl2) {
++        uint32_t fcb = voice_get_mask(d, v, NV_PAVS_VOICE_TAR_FCB, 0xFFFFFFFF);
++        float a_direct = (fcb & 0xFFFF) / 65536.0f, a_room = (fcb >> 16) / 65536.0f;
++        for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++) {
++            float x = samples[i][0];
++            vf->i3dl2[0] = x + (vf->i3dl2[0] - x) * a_direct;
++            vf->i3dl2[1] = x + (vf->i3dl2[1] - x) * a_room;
++            samples[i][0] = samples[i][1] = vf->i3dl2[0];
++            room[i] = vf->i3dl2[1];
++        }
++    }
++
++    /* HRTF for 3D voices; RECOMP_APU_HRTF=0 turns it off. Its two ears feed
++     * routes 0-3 only. The other routes (centre, LFE, reverb, ...) carry the
++     * voice itself: they used to get the left ear. */
+     static int hrtf_on = -1;
+     if (hrtf_on < 0) {
+         const char *e = getenv("RECOMP_APU_HRTF");
+         hrtf_on = !(e && e[0] == '0');
+     }
+-    if (v < MCPX_HW_MAX_3D_VOICES && g_config.audio.hrtf && hrtf_on) {
+-        uint16_t hrtf_handle =
+-            (uint16_t)voice_get_mask(d, v, NV_PAVS_VOICE_CFG_HRTF_TARGET,
+-                                     NV_PAVS_VOICE_CFG_HRTF_TARGET_HANDLE);
+-        if (hrtf_handle != HRTF_NULL_HANDLE) {
++    float ears[NUM_SAMPLES_PER_FRAME][2];
++    if (three_d) {
++        if (spatial && g_config.audio.hrtf && hrtf_on) {
+             hrtf_voice_apply(d, (int)v, hrtf_handle);
+ #ifdef PUNISHER_HRTF_EXACT
+             static int hrtf_reference = -1;
+@@ -1620,23 +1717,22 @@
+                 hrtf_reference = !apu_env_on("PUNISHER_HRTF_OPTIMIZED") || apu_env_on("PUNISHER_HRTF_REFERENCE");
+                 fprintf(stderr, "[APU] HRTF %s\n", hrtf_reference ? "scalar reference" : "exact SIMD");
+             }
+-            if (!hrtf_reference) punisher_hrtf_process(&d->vp.filters[v].hrtf, samples, samples);
++            if (!hrtf_reference) punisher_hrtf_process(&vf->hrtf, samples, ears);
+             else
+ #endif
+-            hrtf_filter_process(&d->vp.filters[v].hrtf, samples, samples);
+-            output_channels = 2;
++            hrtf_filter_process(&vf->hrtf, samples, ears);
++        } else {
++            memcpy(ears, samples, sizeof(ears));
+         }
+     }
+ 
+     /* Mix into bins */
+     for (int b = 0; b < 8; b++) {
+         float g = ea_value;
+-        float hr;
+-        if ((v < MCPX_HW_MAX_3D_VOICES) && (b < 4)) {
+-            hr = (float)(1 << d->vp.hrtf_headroom);
+-        } else {
+-            hr = (float)(1 << d->vp.submix_headroom[bin[b]]);
+-        }
++        /* The bin's headroom applies to the HRTF submixes too; the HRTF
++         * headroom register has no measurable effect on the console. */
++        float hr = (float)(1 << d->vp.submix_headroom[bin[b]]);
++        if (three_d && b < 4 && !spatial) g = 0.0f;   /* no entry: no ears */
+         g *= attenuate(vol[b]) / hr;
+         /* The volumes are target registers: the hardware moves the level
+          * toward them rather than jumping. Stepping to each frame's level
+@@ -1651,15 +1747,15 @@
+          * Feeding them left, right, left, right (xemu's b % channels) put the
+          * left ear in both front bins and the right ear in both back bins,
+          * and the speaker mix of every 3D voice came out exactly mono. */
+-        int ch = ((v < MCPX_HW_MAX_3D_VOICES) && (b < 4) && output_channels == 2)
+-                     ? (b >> 1) : (b % output_channels);
+         MCPXAPUVoiceFilter *f = &d->vp.filters[v];
+         float g0 = f->gain_valid ? f->gain_prev[b] : g;
+         float step = (g - g0) / NUM_SAMPLES_PER_FRAME;
+         f->gain_prev[b] = g;
+         for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++) {
+-            mixbins[bin[b]][i] +=
+-                (g0 + step * (i + 1)) * samples[i][ch];
++            float x = (three_d && b < 4) ? ears[i][b >> 1]
++                    : (i3dl2 && (b == 5 || b == 7)) ? room[i]
++                    : samples[i][b % channels];
++            mixbins[bin[b]][i] += (g0 + step * (i + 1)) * x;
+         }
+     }
+     d->vp.filters[v].gain_valid = true;
+diff --git a/tests/apu_vp/test_main.c b/tests/apu_vp/test_main.c
+--- a/tests/apu_vp/test_main.c
++++ b/tests/apu_vp/test_main.c
+@@ -260,6 +260,65 @@
+     }
+ }
+ 
++/* Values measured on a retail console (xemu PR 3105). */
++static void hrir_taps_are_minifloats(void)
++{
++    static const struct { uint8_t tap; float value; } k[] = {
++        {0x00, 0.0f}, {0x01, 1 / 2048.0f}, {0x20, 1 / 64.0f}, {0x40, 1 / 16.0f},
++        {0x7F, 31 / 32.0f}, {0x81, -1 / 2048.0f}, {0xC0, -1 / 16.0f}};
++    for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); i++)
++        CHECK(hrir_tap_to_float(k[i].tap) == k[i].value, "tap %02X is %f, expected %f",
++              k[i].tap, hrir_tap_to_float(k[i].tap), k[i].value);
++}
++
++/* A 3D voice's routes 4-7 carry the voice itself, routes 0-3 the ears, with
++ * the taps as written and the bins' headroom applied. */
++static void hrtf_leaves_the_other_routes_dry(void)
++{
++    static MCPXAPUState d;
++    static float mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME];
++    const uint16_t v = 0;
++
++    memset(s_ram, 0, RAM_SIZE);
++    memset(&d, 0, sizeof(d));
++    memset(mixbins, 0, sizeof(mixbins));
++    d.regs[NV_PAPU_VPVADDR] = VOICE_BASE;
++    d.vp.hrtf_submix[0] = 6; d.vp.hrtf_submix[1] = 8;
++    d.vp.hrtf_submix[2] = 7; d.vp.hrtf_submix[3] = 9;
++    d.vp.submix_headroom[6] = 1;
++    d.vp.hrtf.current_entry = 0;
++    set_hrir_coeff_tar(&d, 0, 0, 0x40);
++    set_hrir_coeff_tar(&d, 1, 0, 0x20);
++    set_voice_reg(v, NV_PAVS_VOICE_CFG_FMT,
++                  NV_PAVS_VOICE_CFG_FMT_MULTIPASS | (20u << 16));
++    set_voice_reg(v, NV_PAVS_VOICE_PAR_STATE, NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE);
++    set_voice_reg(v, NV_PAVS_VOICE_CFG_HRTF_TARGET, 0);
++    voice_set_mask(&d, v, NV_PAVS_VOICE_CFG_VBIN, NV_PAVS_VOICE_CFG_VBIN_V4BIN, 2);
++    set_voice_reg(v, NV_PAVS_VOICE_TAR_VOLA, 0xFFFFFFFFu & ~NV_PAVS_VOICE_TAR_VOLA_VOLUME0);
++    set_voice_reg(v, NV_PAVS_VOICE_TAR_VOLB, 0xFFFFFFFFu & ~NV_PAVS_VOICE_TAR_VOLB_VOLUME2);
++    set_voice_reg(v, NV_PAVS_VOICE_TAR_VOLC, 0xFFFFFFFFu & ~NV_PAVS_VOICE_TAR_VOLC_VOLUME4);
++    for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++) mixbins[20][i] = 1.0f;
++    voice_process(&d, mixbins, d.vp.sample_buf, v, 0);
++    CHECK(fabsf(mixbins[6][31] - 1 / 32.0f) < 1e-6f, "left ear %f, expected 1/32", mixbins[6][31]);
++    CHECK(fabsf(mixbins[7][31] - 1 / 64.0f) < 1e-6f, "right ear %f, expected 1/64", mixbins[7][31]);
++    CHECK(fabsf(mixbins[2][31] - 1.0f) < 1e-6f, "centre send %f, expected the voice, 1", mixbins[2][31]);
++}
++
++/* Half a sample: 1225, -245, 49, -5 / 2048 on each side. */
++static void resampler_has_the_consoles_weights(void)
++{
++    static const int half[4] = {1225, -245, 49, -5};
++    lagrange_init();
++    for (int k = 0; k < 4; k++)
++        CHECK(s_lagrange[128][3 - k] == half[k] / 2048.0f && s_lagrange[128][4 + k] == half[k] / 2048.0f,
++              "half-sample weight %d is %f/%f", k, s_lagrange[128][3 - k], s_lagrange[128][4 + k]);
++    for (int r = 0; r <= 256; r++) {
++        float sum = 0;
++        for (int k = 0; k < 8; k++) sum += s_lagrange[r][k];
++        CHECK(fabsf(sum - 1.0f) < 1e-4f, "row %d sums to %f", r, sum);
++    }
++}
++
+ int main(void)
+ {
+     s_ram = (uint8_t *)calloc(1, RAM_SIZE);
+@@ -270,6 +329,9 @@
+     adpcm_whole_field_fits();
+     gain_ramps_across_a_frame();
+     mono_hrtf_keeps_binaural_channels();
++    hrir_taps_are_minifloats();
++    hrtf_leaves_the_other_routes_dry();
++    resampler_has_the_consoles_weights();
+ 
+     free(s_ram);
+     if (s_failures) {

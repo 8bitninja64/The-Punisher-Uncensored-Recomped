@@ -31,13 +31,44 @@ Framework patch `...-surround-output.patch`.
 
 - Gameplay with the camera turning while firing: sounds move from the front pair to the
   back pair and the back left and right differ (surround_03, surround_04).
-- Left and right are partly in opposite phase for sounds far to one side. That is the
-  game's own crosstalk-cancelling DSP program: it happens between the DSP's input and
-  its output, in stereo mode too (stereo_04). It is not changed.
+- Left and right were strongly in opposite phase, and these notes first blamed the game's
+  crosstalk-cancelling DSP program. That was wrong: see the next section.
 - Linux (WSL, two-channel device): mixdown active in a live run; levels and clipping of
   the mixdown and the LFE filter (-6 dB at 120 Hz) checked numerically.
 - Checked by measuring the recorded channels on a device with 8 channels, not by ear on
   a real 5.1 set.
+
+## Muffled, hollow sound (2026-12-14, GitHub issue #4)
+
+A player with a real 5.1 set reported "everyone is in a tin can". The levels were right,
+the sound was not. The APU code (from xemu) read the HRTF filter taps of 3D sounds as
+two's complement / 128; the console reads them as sign-magnitude minifloats (40h is 1/16,
+not 1/2). Every 3D sound (speech, shots, steps) went through a scrambled filter, and its
+output also fed the centre, LFE and reverb. Measurements on a retail console by raddad772
+for xemu PR 3105 (open; github.com/xemu-project/xemu/pull/3105) give the right values.
+Framework patch `...-console-voice-filters.patch` takes over from it:
+
+- HRTF taps decoded as minifloats and not normalised; taps and delay move to a new value
+  within one frame (they took about 100 samples per e-fold); a 3D sound is mono;
+- only routes 0-3 carry the two filtered ears. Centre, LFE and reverb get the sound itself;
+- the HRTF submixes use their bin's headroom, not the HRTF headroom register;
+- voice low-pass without the input scaling and waveshaping; parametric EQ; I3DL2
+  low-passes (occlusion);
+- 8-point Lagrange resampling instead of linear, which dulled 22 kHz speech.
+
+Not taken over: exact attenuation curve, envelope timing, LFOs and multipass headroom.
+`src/audio_hrtf.h` (SIMD) still equals the scalar code exactly (audio_hrtf_exact).
+
+Same route before and after, gameplay (tin_surround/tin_stereo, hw_surround/hw_stereo):
+
+| | Before | After |
+|---|---|---|
+| Left/right ear correlation at the DSP input, loud moments | -0.57 | +0.4 to +0.7 |
+| Front left/right correlation at the output | -0.65 to -0.9 | +0.37 to +0.82 |
+| Front, share of 0.2-3 kHz against the bass | about -13 dB | about -8 dB |
+| Front, share of 3-8 kHz | about -27 dB | about -16 dB |
+
+The fix applies to stereo too. Measured, not heard on a real 5.1 set here.
 
 Diagnostics: `PUNISHER_GP_BINS=1` logs every mix bin's level and the left/right
 correlation each second; `RECOMP_AUDIO_WAV` writes a six-channel file in this mode.

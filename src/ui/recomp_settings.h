@@ -54,6 +54,10 @@ void recomp_settings_restore_defaults(const char *who);
 
 /* Render scale running now (1..4) and the frame limit now in force (0 off). */
 int recomp_settings_scale_now(void);
+/* Width drawn now, and at the next start with `scale` (1..4) and the aspect
+ * ratio chosen now: 640 per step, twice that at 32:9. The height is 480 per step. */
+int recomp_settings_width_now(void);
+int recomp_settings_width_next(int scale);
 int recomp_settings_fps_cap(void);
 /* Set the frame limit directly (F1 may show a launcher-given odd limit). */
 void recomp_settings_set_fps_cap(int fps, const char *who);

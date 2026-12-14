@@ -148,3 +148,4 @@ inherited from xemu's VP:
   L,R,L,R, mixing both ears into every speaker.
 Result (audio_stereo_14): intro unchanged, centred menu music L == R (expected), gameplay
 L/R correlation 0.49-0.94, 0 faults. The apu_vp test now uses DirectSound's routing.
+2026-12-14: the HRTF taps themselves were decoded wrongly until then; see docs/SURROUND.md.
