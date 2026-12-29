@@ -2,6 +2,8 @@
 
 <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
+[**Join 8bitninja64 on Discord**](https://discord.gg/sQuA4pDQE3)
+
 The Xbox version of The Punisher, statically recompiled to run natively on Windows and Linux,
 **uncensored by default**. The retail game turns its most brutal interrogation kills black and
 white, cuts the camera away from the victim and strips out blood. This port restores all of it.
